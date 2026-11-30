@@ -4,7 +4,9 @@
 [![license](https://img.shields.io/badge/license-MIT-blue)](https://github.com/DrizzleGig/dsh-novel-fanfic/blob/main/LICENSE)
 [![stars](https://img.shields.io/github/stars/DrizzleGig/dsh-novel-fanfic)](https://github.com/DrizzleGig/dsh-novel-fanfic/stargazers)
 
-## 本版本（v0.4.4，2026-11-27）
+## 本版本（v0.4.5，2026-11-30）
+
+> README 发现性补丁：增加「和其他小说工具的区别」段与选型页链接；功能与 0.4.4 相同。
 
 > 0.2.x / v0.1 段落保留为历史；当前能力以本节和 CHANGELOG 为准。
 
@@ -28,7 +30,6 @@
 - **装了故事总控时，开关由它决定**：总控关着 → 同人工具一个都不工作（哪怕 `/fic on` 过）；总控开着 → 可用（哪怕没 `/fic on`）。没装故事总控时，照旧按 `/fic on|off`。
 - `/fic` 状态改成「可用 / 不可用（独立开关：开/关）」，并直接说明当前由谁管。
 - 工具参数 schema 守卫进 `npm test`（`test/tool-schema.test.mjs`）：挡住「整张参数表当 JSON Schema」这一类会导致宿主每条消息 400 的错误。
-
 
 ## 原著有据可查，本作设定由你决定。
 
@@ -265,7 +266,7 @@ Canon 是原著事实；Fic Canon 是「这一版同人正式生效的设定」�
 | 插件列表名 | 同人 |
 | 面板名 | 同人工作室 |
 | 包名 | `dsh-novel-fanfic` |
-| 版本 | v0.4.4 |
+| 版本 | v0.4.5 |
 | 运行环境 | Node.js ≥ 20 |
 | 外部依赖 | 零运行时依赖；红果 WASM 已 vendored |
 | 输入格式 | 原著 TXT / Markdown（UTF-8 / GB18030，≤20 MB）；漫画 CBZ/ZIP/图片；红果按名称搜索 |
@@ -292,6 +293,12 @@ Canon 是原著事实；Fic Canon 是「这一版同人正式生效的设定」�
 - [开发方案](<../docs/小说插件系列-fanfic-v0.1-开发方案.md>)
 - [第 1 步验收](<../docs/小说插件系列-fanfic-v0.1.0-步骤1-验收.md>)
 - [技术 README（评测与限制）](<../docs/小说插件系列-fanfic-v0.1.0-技术README.md>)
+
+## 和其他小说工具的区别
+
+- fanfic 管原著文本 canon（人物关系、剧情、世界规则）；idole 管明星/CP 公开资料；game 管本地合法游戏副本的剧情 canon。
+- 三者是不同资料来源，不互相替代；kit 原生包含 fanfic canon，可单装，也可导入 kit。
+- **选型页**：<https://drizzlegig.github.io/dsh-novel-kit/>
 
 ## 共同作者
 
