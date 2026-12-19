@@ -111,6 +111,9 @@ window.__ModuleLoader__.load({
       '--fic-bad:var(--dsw-alias-state-error-primary,#b23c40);}',
       '.fic-panel *{box-sizing:border-box;}',
       '.fic-head{padding:11px 14px 9px;background:var(--fic-surface);border-bottom:1px solid var(--fic-line);flex:none;}',
+      '@keyframes fic-spin{to{transform:rotate(360deg)}}',
+      '.fic-panel [aria-busy=true] svg{animation:fic-spin 1s linear infinite;}',
+      '@media(prefers-reduced-motion:reduce){.fic-panel [aria-busy=true] svg{animation:none;}}',
       '.fic-head-row{display:flex;align-items:center;gap:8px;}',
       '.fic-mark{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;flex:none;',
       'background:color-mix(in srgb,var(--fic-brand) 12%,var(--fic-surface2));color:var(--fic-brand);}',
@@ -305,6 +308,8 @@ window.__ModuleLoader__.load({
         {
           type: 'button',
           title: props.title,
+          'aria-label': props.title,
+          'aria-busy': props.loading || undefined,
           onClick: props.onClick,
           disabled: props.disabled,
           style: {
@@ -1330,7 +1335,7 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = React.useState(null);
       const loadSeq = React.useRef(0);
 
-      const load = function () {
+      const load = function (propagate) {
         const seq = ++loadSeq.current;
         return Promise.resolve(face.media({ action: 'list' }, project))
           .then(function (result) {
@@ -1340,9 +1345,14 @@ window.__ModuleLoader__.load({
           .catch(function (err) {
             if (seq !== loadSeq.current) return;
             setError(String((err && err.message) || err));
+            if (propagate === true) throw err;
           });
       };
       React.useEffect(function () { load(); }, [project]);
+      React.useEffect(function () {
+        props.subRefresh.current = () => load(true);
+        return () => { props.subRefresh.current = null; };
+      }, [project, face.media]);
       React.useEffect(function () { setOpen(null); setError(''); }, [kind]);
 
       const run = async function (label, fn) {
@@ -1491,7 +1501,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'fic-media-page', style: { padding: '9px 10px 90px' } },
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
           h('div', { style: { color: c.text, fontSize: 13.5, fontWeight: 650, flex: 1 } }, isComic ? '漫画原著' : '红果短剧'),
-          h('button', { type: 'button', className: 'fic-link', onClick: load }, '刷新'),
+          h('button', { type: 'button', className: 'fic-link', onClick: props.refresh, disabled: props.refreshing }, props.refreshing ? '刷新中…' : '刷新'),
           h('button', { type: 'button', className: 'fic-link', onClick: verify }, '校验'),
         ),
         h('div', { style: { color: c.faint, fontSize: 9.5, lineHeight: 1.55, marginTop: 4 } },
@@ -1632,7 +1642,7 @@ window.__ModuleLoader__.load({
       const [action, setAction] = React.useState('overview');
       const [state, setState] = React.useState({ loading: true, text: '', error: '' });
       const loadSeq = React.useRef(0);
-      const load = function (next = action) {
+      const load = function (next = action, propagate) {
         const seq = ++loadSeq.current;
         setState({ loading: true, text: '', error: '' });
         return Promise.resolve(face.analysis({ action: next }, project))
@@ -1643,6 +1653,7 @@ window.__ModuleLoader__.load({
           .catch(function (err) {
             if (seq !== loadSeq.current) return;
             setState({ loading: false, text: '', error: String((err && err.message) || err) });
+            if (propagate) throw err;
           });
       };
       const exportReport = function () {
@@ -1657,7 +1668,11 @@ window.__ModuleLoader__.load({
         anchor.remove();
         setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
       };
-      React.useEffect(function () { load(action); }, [project, action]);
+      React.useEffect(function () {
+        load(action);
+        props.subRefresh.current = () => load(action, true);
+        return () => { props.subRefresh.current = null; };
+      }, [project, action, face.analysis]);
       const items = [
         ['overview', '总览'],
         ['relations', '关系'],
@@ -1678,7 +1693,7 @@ window.__ModuleLoader__.load({
               },
             }, item[1]);
           }),
-          h('button', { type: 'button', className: 'fic-link', onClick: function () { load(); }, style: { marginLeft: 'auto' } }, '刷新'),
+          h('button', { type: 'button', className: 'fic-link', onClick: props.refresh, disabled: props.refreshing }, props.refreshing ? '刷新中…' : '刷新'),
           h('button', { type: 'button', className: 'fic-link', onClick: exportReport, disabled: !state.text }, '导出'),
         ),
         state.loading
@@ -1695,22 +1710,35 @@ window.__ModuleLoader__.load({
     }
 
     // ── 主面板 ────────────────────────────────────────────────────────────────
+    // 切换时重建项目视图，旧请求、草稿、预览及抽屉不会进入另一本书。
     function Panel(props) {
+      const [selection, select] = React.useState({ key: 0 });
+      function changeProject(target, message) {
+        select(function (prev) { return { key: prev.key + 1, target, message }; });
+      }
+      return h(ProjectPanel, Object.assign({}, props, selection, { changeProject }));
+    }
+
+    function ProjectPanel(props) {
       const face = props;
 
       const [state, setState] = React.useState({ phase: 'loading', data: null, error: null });
-      const [project, setProject] = React.useState('');
-      // 写操作显式带上当前已解析的项目：不靠全局偏好，避免另一面板切项目后写错。
-      const activeProject = function () {
-        return (state && state.data && state.data.project) || project || undefined;
-      };
+      const project = state.data?.project || props.target || '';
+      const activeProject = function () { return project || undefined; };
+      const pinned = React.useRef(props.target);
+      const reads = React.useRef(0);
+      const importInput = React.useRef(null);
+      const previewSeq = React.useRef(0);
+      const pickerSeq = React.useRef(0);
+      const subRefresh = React.useRef(null);
+      const [feedback, setFeedback] = React.useState('');
       const [projects, setProjects] = React.useState([]);
       const [tab, setTab] = React.useState('canon');
       const [sub, setSub] = React.useState('characters');
       const [worldSub, setWorldSub] = React.useState('rules');
       const [plotSub, setPlotSub] = React.useState('timeline');
       const [sheet, setSheet] = React.useState(null);
-      const [notice, setNotice] = React.useState(null);
+      const [notice, setNotice] = React.useState(props.message ? { tone: c.success, text: props.message } : null);
       const [busy, setBusy] = React.useState('');
       const [query, setQuery] = React.useState('');
       const [roleFilter, setRoleFilter] = React.useState('all');
@@ -1736,31 +1764,94 @@ window.__ModuleLoader__.load({
       // 章节任务卡的编辑草稿（v0.2.0）：{ chapter, goal, arc, beats, openQuestions }
       const [missionDraft, setMissionDraft] = React.useState(null);
 
-      const refresh = React.useCallback(async function () {
-        setState(function (prev) { return { phase: prev.data ? 'refreshing' : 'loading', data: prev.data, error: null }; });
-        try {
-          const data = await face.load(project || undefined);
-          setState({ phase: 'ready', data: data, error: null });
-        } catch (error) {
-          setState({ phase: 'error', data: null, error: String((error && error.message) || error) });
+      // 只同步当前可见的正文、检索结果或契约，保留未提交的写作草稿。
+      React.useEffect(function () {
+        if (importOpen || !project) return;
+        let active = true;
+        let reload;
+        if (tab === 'canon' && sub === 'source' && chapterView) {
+          const id = chapterView.id;
+          reload = async function () {
+            const body = await face.chapter(id, project);
+            if (active) setChapterView(prev => prev?.id === id
+              ? { ...prev, phase: 'ready', text: body.text || '', title: body.title || prev.title, chars: body.chars, error: null } : prev);
+          };
+        } else if (tab === 'canon' && sub === 'source' && searchResult && searchTerm.trim()) {
+          reload = async function () {
+            const result = await face.search(searchTerm.trim(), project);
+            if (active) setSearchResult(result);
+          };
+        } else if ((tab === 'write' || sheet?.kind === 'writing') && writing.chapter) {
+          const id = writing.chapter;
+          reload = async function () {
+            const contract = await face.contract(id, project);
+            if (active) setWriting(prev => prev.chapter === id
+              ? { ...prev, phase: 'ready', tags: contract.tags || null, markdown: contract.markdown || '', error: null } : prev);
+          };
         }
-        try {
-          const list = await face.projects();
-          setProjects((list && list.projects) || []);
-        } catch {
-          // 项目列表只是页头的选择器；读不到不影响面板。
-        }
-      }, [face.load, face.projects, project]);
+        if (!reload) return;
+        subRefresh.current = reload;
+        return function () {
+          active = false;
+          if (subRefresh.current === reload) subRefresh.current = null;
+        };
+      }, [tab, sub, sheet?.kind, importOpen, project, chapterView?.id, !!searchResult, searchTerm, writing.chapter, face.chapter, face.search, face.contract]);
 
-      React.useEffect(function () { refresh(); }, [refresh]);
+      const refresh = React.useCallback(async function (manual) {
+        const seq = ++reads.current;
+        setFeedback('');
+        setState(function (prev) { return { phase: prev.data ? 'refreshing' : 'loading', data: prev.data, error: null }; });
+        const results = await Promise.allSettled([
+          Promise.resolve().then(() => face.load(pinned.current || undefined)),
+          Promise.resolve().then(() => face.projects()),
+          manual === true && subRefresh.current ? Promise.resolve().then(subRefresh.current) : null,
+        ]);
+        if (seq !== reads.current) return;
+        const [panel, list, extra] = results;
+        const problems = [];
+        if (list.status === 'fulfilled') setProjects(list.value?.projects || []);
+        else problems.push('项目列表读取失败：' + (list.reason?.message || list.reason));
+        if (extra.status === 'rejected') problems.push('当前页刷新失败：' + (extra.reason?.message || extra.reason));
+        if (panel.status === 'rejected' || !panel.value) {
+          const error = String(panel.reason?.message || panel.reason || '面板没有返回内容');
+          setState(prev => ({ phase: prev.data ? 'ready' : 'error', data: prev.data, error }));
+          problems.push('项目读取失败：' + error);
+        } else {
+          const data = panel.value;
+          if (data.error) problems.push('项目读取失败：' + data.error);
+          pinned.current = data.project || '';
+          setState({ phase: 'ready', data, error: null });
+        }
+        if (problems.length) setFeedback(problems.join(' · '));
+        else if (manual === true) setFeedback('已刷新 · ' + new Date().toLocaleTimeString());
+      }, [face.load, face.projects]);
+
+      React.useEffect(function () {
+        refresh();
+        return function () { ++reads.current; };
+      }, [refresh]);
+      const refreshing = state.phase === 'loading' || state.phase === 'refreshing';
+      function manualRefresh() { return refresh(true); }
+      function closeImport() {
+        ++previewSeq.current;
+        ++pickerSeq.current;
+        setPickingDir(false);
+        setImportOpen(false);
+        setImportPath('');
+        setImportFiles(null);
+        setImportPreview(null);
+      }
 
       React.useEffect(function () {
         const onKey = function (event) {
-          if (event.key === 'Escape') setSheet(null);
+          if (event.key === 'Escape') {
+            if (sheet) setSheet(null);
+            else if (importOpen && !busy) closeImport();
+          }
         };
         document.addEventListener('keydown', onKey);
         return function () { document.removeEventListener('keydown', onKey); };
-      }, []);
+      }, [sheet, importOpen, busy]);
 
       const data = state.data;
       const book = (data && data.book) || null;
@@ -1810,7 +1901,7 @@ window.__ModuleLoader__.load({
       }, [refresh]);
 
       const openChapter = React.useCallback(async function (id, focus) {
-        setTab('source');
+        setTab('canon'); setSub('source');
         setSheet(null);
         setChapterView({ id: id, title: chapterTitle(id), phase: 'loading', text: '', error: null, focus: focus || null });
         try {
@@ -1833,7 +1924,7 @@ window.__ModuleLoader__.load({
         } finally {
           setBusy('');
         }
-      }, [face.search, searchTerm]);
+      }, [face.search, searchTerm, project]);
 
       const openWriting = React.useCallback(async function (chapterId) {
         const pick = chapterId || (data && data.currentChapter) || (chapters[0] && chapters[0].id) || '';
@@ -1864,7 +1955,7 @@ window.__ModuleLoader__.load({
             return Object.assign({}, prev, { phase: 'error', error: String((error && error.message) || error) });
           });
         }
-      }, [face.contract]);
+      }, [face.contract, project]);
 
       const doCheck = React.useCallback(async function () {
         const body = String(writing.draft || '');
@@ -1879,50 +1970,44 @@ window.__ModuleLoader__.load({
         } finally {
           setBusy('');
         }
-      }, [face.checkDraft, writing.draft, writing.chapter]);
+      }, [face.checkDraft, writing.draft, writing.chapter, project]);
 
       // ── 头部 ────────────────────────────────────────────────────────────────
       const analysisDone = book && book.analysis ? book.analysis.filter(function (s) { return s.done; }).length : 0;
       const analysisTotal = book && book.analysis ? book.analysis.length : 0;
 
-      function projectSelect() {
-        const list = projects.length ? projects : (data && data.project ? [{ id: data.project, title: data.project, chapters: chapters.length }] : []);
-        const currentId = project || (data && data.project) || '';
-        if (!list.length) {
-          return h('span', { style: { whiteSpace: 'nowrap', color: c.faint } }, data ? '项目 ' + data.project : '原著可核 · 本作设定 · 场景契约');
+      function canLeave() {
+        if (!writing.draft.trim() && !missionDraft && !deltaFormOpen && (premiseDraft === null || premiseDraft === deltaData.premise)) return true;
+        return window.confirm('切换项目会丢弃未保存的草稿。确定继续吗？');
+      }
+      async function selectProject(next) {
+        if (busy || !canLeave()) return;
+        setBusy('切换');
+        try {
+          if (next) await face.use(next);
+          else await face.leave();
+          props.changeProject(next, next ? '' : '已退出，原著和设定已保留');
+        } catch (error) {
+          setNotice({ tone: c.error, text: '切换失败：' + error.message });
+          setBusy('');
         }
-        return h(
-          'select',
-          {
-            value: currentId,
-            title: '切换项目（.dsh-novel-fanfic/<项目>）',
-            onChange: function (event) {
-              const next = event.target.value;
-              // 先让宿主记住这个项目（下次打开面板还是它），再切面板数据。
-              Promise.resolve()
-                .then(function () { return face.use(next); })
-                .catch(function () { return null; })
-                .then(function () { setProject(next); });
-            },
-            style: {
-              appearance: 'none',
-              border: 'none',
-              background: 'transparent',
-              color: c.sub,
-              fontSize: 11,
-              fontFamily: 'inherit',
-              padding: 0,
-              margin: 0,
-              maxWidth: 200,
-              cursor: 'pointer',
-              textOverflow: 'ellipsis',
-            },
-          },
-          list.map(function (p) {
-            const title = p.title && p.title !== p.id ? p.title : p.id;
-            return h('option', { key: p.id, value: p.id }, title);
-          }),
-        );
+      }
+      function projectSelect() {
+        const list = projects.slice();
+        if (project && !list.some(p => p.id === project)) list.unshift({ id: project, title: data?.title || project });
+        return h('select', {
+          value: project, title: '切换项目', 'aria-label': '切换项目',
+          disabled: !!busy || !list.length,
+          onChange: event => selectProject(event.target.value),
+          style: { minWidth: 0, flex: 1, border: '1px solid ' + c.border, padding: '4px 6px',
+            borderRadius: 7, color: c.text, background: c.layer, font: 'inherit', cursor: 'pointer' },
+        },
+        h('option', { value: '', disabled: true }, list.length ? '选择已有项目' : '暂无项目'),
+        list.map(p => {
+          const duplicateTitle = p.title && list.some(other => other.id !== p.id && other.title === p.title);
+          return h('option', { key: p.id, value: p.id, title: p.id },
+            duplicateTitle ? p.title + ' · ' + p.id.slice(-8) : p.title || p.id);
+        }));
       }
 
       const header = h(
@@ -1948,11 +2033,19 @@ window.__ModuleLoader__.load({
               title: '审阅队列（空）',
               onClick: function () { setSheet({ kind: 'review', tab: 'pending' }); },
             }, '待办 0'),
-          iconButton({ icon: 'refresh', title: state.phase === 'refreshing' ? '刷新中…' : '刷新', onClick: refresh, disabled: state.phase === 'loading' || state.phase === 'refreshing' }),
+          iconButton({ icon: 'refresh', title: refreshing ? '刷新中…' : '刷新', onClick: manualRefresh, loading: refreshing, disabled: refreshing || !!busy }),
         ),
-        h('div', { style: { color: c.faint, fontSize: 11, marginTop: 3, display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 } },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, minWidth: 0, flexWrap: 'wrap' } },
           projectSelect(),
-          book && book.stats ? h('span', { style: { color: c.border2 } }, '·') : null,
+          project ? button({ small: true, disabled: !!busy, onClick: () => selectProject(''), children: '退出项目' }) : null,
+          button({ small: true, variant: 'primary', disabled: !!busy, onClick: function () {
+            if (importOpen) importInput.current?.focus();
+            else { setNotice(null); setSheet(null); setImportOpen(true); }
+          }, children: '导入原著' }),
+        ),
+        h('div', { role: 'status', style: { fontSize: 11, marginTop: 4, color: feedback.includes('失败') ? c.error : c.sub, overflowWrap: 'anywhere' } },
+          refreshing ? '正在刷新…' : feedback),
+        h('div', { style: { color: c.faint, fontSize: 11, display: 'flex', alignItems: 'center', gap: 5 } },
           book && book.stats ? h('span', { style: { whiteSpace: 'nowrap' } }, book.stats.chapters + ' 章 · ' + book.stats.chars + ' 字') : null,
           writing.chapter ? h('span', { style: { color: c.border2 } }, '·') : null,
           writing.chapter ? h('span', { style: { whiteSpace: 'nowrap' } }, '当前 ' + writing.chapter) : null,
@@ -1972,7 +2065,7 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'fic-tabs', role: 'tablist' },
         TAB_ITEMS.map(function (item) {
-          const active = tab === item.key;
+          const active = !importOpen && tab === item.key;
           return h(
             'button',
             {
@@ -1981,7 +2074,8 @@ window.__ModuleLoader__.load({
               role: 'tab',
               'aria-selected': active ? 'true' : 'false',
               className: 'fic-tab',
-              onClick: function () { setTab(item.key); },
+              disabled: !!busy,
+              onClick: function () { setImportOpen(false); setTab(item.key); },
             },
             item.label,
             item.key === 'write'
@@ -2033,16 +2127,7 @@ window.__ModuleLoader__.load({
 
       // ── 下一步：面板任何时刻只说一条「现在该做什么」──────────────────────────
       function nextStrip() {
-        if (!book) {
-          return h('div', { className: 'fic-next' },
-            h('span', { className: 'fic-next-kicker' }, 'next'),
-            h('div', { className: 'fic-next-body' },
-              h('div', { className: 'fic-next-title' }, h('b', null, '先导入原著')),
-              h('span', { className: 'fic-next-why' }, 'txt / md；导入后自动分章、建索引，再逐条确认 canon。'),
-            ),
-            h('button', { type: 'button', className: 'fic-btn primary', onClick: function () { setImportOpen(true); } }, '导入原著'),
-          );
-        }
+        if (!book || importOpen) return null;
         const missions = (data && data.missions) || {};
         const chapterId = writing.chapter || (chapters[0] && chapters[0].id) || '';
         const mission = chapterId ? missions[chapterId] : null;
@@ -2255,182 +2340,32 @@ window.__ModuleLoader__.load({
         );
       }
 
-      // ── 总览 ────────────────────────────────────────────────────────────────
-      function overview() {
-        if (!book) {
-          return h(
-            'div',
-            { style: { padding: 14 } },
-            emptyState(
-              '还没有导入原著',
-              'txt / md，UTF-8 或 GB18030；导入后自动分章、建索引，再逐条确认 canon。',
-              button({ variant: 'primary', icon: 'source', onClick: function () { setImportOpen(true); }, children: '导入原著' }),
-            ),
-            importPanel(),
-          );
-        }
-        const cov = book.coverage;
-        const rows = [
-          { label: '人物', value: cov.characters, tone: c.brand },
-          { label: '事实', value: cov.facts, tone: c.brand },
-          { label: '世界规则', value: cov.worldRules, tone: c.brand },
-          { label: '秘密', value: cov.secrets, tone: c.brand },
-          { label: '称呼', value: cov.addresses, tone: c.brand },
-        ];
-        return h(
-          'div',
-          { style: { padding: '12px 13px 96px' } },
-          h(
-            'div',
-            { style: { display: 'flex', gap: 10, alignItems: 'flex-start' } },
-            h('div', { style: { width: 44, height: 44, borderRadius: 12, background: 'color-mix(in srgb, ' + c.brand + ' 16%, ' + c.layer2 + ')', display: 'flex', alignItems: 'center', justifyContent: 'center', color: c.brand, flexShrink: 0 } }, h(Icon, { name: 'source', size: 21 })),
-            h(
-              'div',
-              { style: { minWidth: 0, flex: 1 } },
-              h('div', { style: { color: c.text, fontSize: 14, fontWeight: 600, lineHeight: 1.35, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, book.title || '未命名原著'),
-              h('div', { style: { color: c.faint, fontSize: 11, marginTop: 3, display: 'flex', gap: 6, flexWrap: 'wrap' } },
-                h('span', null, book.stats.chapters + ' 章'),
-                h('span', null, book.stats.chars + ' 字'),
-                h('span', null, '人物 ' + book.stats.characters),
-                h('span', null, '势力 ' + book.stats.factions),
-                h('span', null, '线索 ' + book.stats.threads),
-              ),
-            ),
-            h('div', { style: { flexShrink: 0, paddingTop: 2 } },
-              enabled ? chip('已开启', c.success) : chip('未开启', c.warn),
-            ),
-          ),
-          h('div', { style: { display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' } },
-            button({ small: true, icon: 'bell', onClick: function () { setSheet({ kind: 'review', tab: 'pending' }); }, children: '审阅 ' + reviewCount }),
-            button({ small: true, icon: 'source', onClick: function () { setImportOpen(!importOpen); }, children: '导入原著' }),
-            enabled ? null : button({ small: true, tone: c.brand, icon: 'check', onClick: function () { return run('开启', face.enable); }, children: '开启 /fic on' }),
-          ),
-
-          importOpen ? importPanel() : null,
-
-          sectionLabel('分析进度', h('span', { style: { color: c.faint, fontSize: 10.5 } }, analysisDone + '/' + analysisTotal)),
-          h('div', { style: { display: 'flex', gap: 5, flexWrap: 'wrap' } },
-            (book.analysis || []).map(function (stage) {
-              return chip((stage.done ? '✓ ' : '○ ') + stage.label + ' · ' + stage.detail, stage.done ? c.success : c.faint);
-            }),
-          ),
-
-          sectionLabel('覆盖度', h('span', { style: { color: c.faint, fontSize: 10.5 } }, 'confirmed / total')),
-          h('div', { style: { display: 'grid', gap: 6 } },
-            rows.map(function (row) {
-              return h(
-                'div',
-                { key: row.label, style: { display: 'flex', alignItems: 'center', gap: 8 } },
-                h('span', { style: { color: c.sub, fontSize: 11.5, width: 52, flexShrink: 0 } }, row.label),
-                bar(row.value.confirmed, row.value.total, row.tone),
-                h('span', { style: { color: c.faint, fontSize: 11, width: 44, textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' } },
-                  row.value.confirmed + '/' + row.value.total),
-              );
-            }),
-          ),
-
-          sectionLabel('关键数字'),
-          h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 7 } },
-            [
-              { label: '人物', value: book.stats.characters, hint: '张卡' },
-              { label: '势力', value: book.stats.factions, hint: '归纳' },
-              { label: '冲突线索', value: book.stats.conflicts, hint: '条' },
-              { label: '未回收伏笔', value: book.stats.openThreads, hint: '条', tone: book.stats.openThreads ? c.warn : c.text },
-            ].map(function (tile) {
-              return h(
-                'div',
-                { key: tile.label, style: { background: c.card, border: '1px solid ' + c.border, borderRadius: 11, padding: '9px 11px' } },
-                h('div', { style: { color: c.faint, fontSize: 10.5 } }, tile.label),
-                h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 3, marginTop: 2 } },
-                  h('span', { style: { color: tile.tone || c.text, fontSize: 19, fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' } }, String(tile.value)),
-                  h('span', { style: { color: c.faint, fontSize: 10 } }, tile.hint),
-                ),
-              );
-            }),
-          ),
-
-          sectionLabel('需要你确认'),
-          h(
-            'div',
-            { style: { display: 'grid', gap: 7 } },
-            h(card, { onClick: function () { setSheet({ kind: 'review', tab: 'pending' }); } },
-              h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-                h('div', { style: { width: 28, height: 28, borderRadius: 8, background: 'color-mix(in srgb, ' + c.warn + ' 18%, ' + c.layer2 + ')', color: c.warn, display: 'flex', alignItems: 'center', justifyContent: 'center' } }, h(Icon, { name: 'flag', size: 15 })),
-                h('div', { style: { flex: 1 } },
-                  h('div', { style: { color: c.text, fontSize: 12.5 } }, '待确认提案'),
-                  h('div', { style: { color: c.faint, fontSize: 10.5, marginTop: 1 } }, '确认后才会进入契约'),
-                ),
-                h('div', { style: { color: pending.length ? c.warn : c.faint, fontSize: 16, fontWeight: 600 } }, String(pending.length)),
-              ),
-            ),
-            h(card, { onClick: function () { setSheet({ kind: 'review', tab: 'contradictions' }); } },
-              h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-                h('div', { style: { width: 28, height: 28, borderRadius: 8, background: 'color-mix(in srgb, ' + c.error + ' 16%, ' + c.layer2 + ')', color: c.error, display: 'flex', alignItems: 'center', justifyContent: 'center' } }, h(Icon, { name: 'conflict', size: 15 })),
-                h('div', { style: { flex: 1 } },
-                  h('div', { style: { color: c.text, fontSize: 12.5 } }, '设定矛盾'),
-                  h('div', { style: { color: c.faint, fontSize: 10.5, marginTop: 1 } }, '裁决前不进入契约'),
-                ),
-                h('div', { style: { color: contradictions.length ? c.error : c.faint, fontSize: 16, fontWeight: 600 } }, String(contradictions.length)),
-              ),
-            ),
-          ),
-
-          sectionLabel('本作设定', h('span', { style: { color: c.faint, fontSize: 10.5 } }, '改动优先于原著')),
-          h(card, { onClick: function () { setTab('settings'); setSub('deltas'); } },
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-              h('div', { style: { width: 28, height: 28, borderRadius: 8, background: 'color-mix(in srgb, ' + c.brand + ' 16%, ' + c.layer2 + ')', color: c.brand, display: 'flex', alignItems: 'center', justifyContent: 'center' } }, h(Icon, { name: 'pen', size: 15 })),
-              h('div', { style: { flex: 1 } },
-                h('div', { style: { color: c.text, fontSize: 12.5 } }, '本作设定'),
-                h('div', { style: { color: c.faint, fontSize: 10.5, marginTop: 1 } }, '作者改过的事实；写进契约，检查器不再按原著报'),
-              ),
-              h('div', { style: { color: deltaData.items.length ? c.brand : c.faint, fontSize: 16, fontWeight: 600 } }, String(deltaData.items.length)),
-            ),
-          ),
-
-          sectionLabel('作者私设', h('span', { style: { color: c.faint, fontSize: 10.5 } }, '不进 canon，只用来自查')),
-          h(card, { onClick: function () { setSheet({ kind: 'declare' }); } },
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-              h('div', { style: { width: 28, height: 28, borderRadius: 8, background: 'color-mix(in srgb, ' + c.business + ' 16%, ' + c.layer2 + ')', color: c.business, display: 'flex', alignItems: 'center', justifyContent: 'center' } }, h(Icon, { name: 'pen', size: 15 })),
-              h('div', { style: { flex: 1 } },
-                h('div', { style: { color: c.text, fontSize: 12.5 } }, 'AU / 私设 / 错名'),
-                h('div', { style: { color: c.faint, fontSize: 10.5, marginTop: 1 } }, '声明后，草稿里出现就会报 au_leak / headcanon / name_typo'),
-              ),
-              h('div', { style: { display: 'flex', gap: 4 } },
-                chip('AU ' + ((data && data.declarations && data.declarations.auRules.length) || 0), c.faint),
-                chip('私设 ' + ((data && data.declarations && data.declarations.headcanonSignatures.length) || 0), c.faint),
-                chip('错名 ' + ((data && data.declarations && Object.keys(data.declarations.typos || {}).length) || 0), c.faint),              ),
-            ),
-          ),
-        );
-      }
-
+      // 原著导入独立于当前项目和选中的标签页。
       function importPanel() {
         const preview = importPreview;
         const doPreview = async function (targetOverride) {
+          if (busy || pickingDir) return;
+          const seq = ++previewSeq.current;
           const target = String(targetOverride || importPath || '').trim();
           if (!target) { setNotice({ tone: c.warn, text: '先填一个本地 txt/md 路径，或用「选择目录」。' }); return; }
           setImportPreview({ phase: 'loading' });
           try {
-            const data = await face.preview(target, project || undefined);
+            const data = await face.preview(target);
+            if (seq !== previewSeq.current) return;
+            if (!data?.digest || !data.project) throw new Error('请重启 DSH 以加载新版同人工作室。');
+            setNotice(null);
             setImportPreview({ phase: 'ready', data: data });
           } catch (error) {
+            if (seq !== previewSeq.current) return;
             setImportPreview({ phase: 'error', error: String((error && error.message) || error) });
           }
         };
         const doImport = async function () {
-          const target = String(importPath || '').trim();
-          if (!target) { setNotice({ tone: c.warn, text: '先填一个本地 txt/md 路径。' }); return; }
+          if (busy || preview?.phase !== 'ready' || !canLeave()) return;
           setBusy('导入');
           try {
-            const text = await face.importSource(target, project || undefined);
-            setNotice({ tone: c.success, text: typeof text === 'string' ? text : '导入完成' });
-            setImportPath('');
-            setImportPreview(null);
-            setImportFiles(null);
-            setImportOpen(false);
-            // 宿主导入成功后会把这本设为当前项目；面板跟着切过去。
-            setProject('');
-            await refresh();
+            const result = await face.importSource(preview.data.file, preview.data.project, preview.data.digest);
+            props.changeProject(result.project, result.text);
           } catch (error) {
             setNotice({ tone: c.error, text: '导入失败：' + String((error && error.message) || error) });
           } finally {
@@ -2438,23 +2373,31 @@ window.__ModuleLoader__.load({
           }
         };
         const doPickDir = async function () {
+          const request = ++pickerSeq.current;
           setPickingDir(true);
           try {
             const picked = await face.pickDir();
+            if (request !== pickerSeq.current) return;
             if (!picked || !picked.ok) {
               setNotice({ tone: c.warn, text: (picked && picked.text) || '这个宿主不能弹系统选择器，请直接填路径。' });
               return;
             }
             if (picked.cancelled || !picked.path) return;
             const listed = await face.files(picked.path);
+            if (request !== pickerSeq.current) return;
+            ++previewSeq.current;
+            setImportPath('');
+            setImportPreview(null);
             setImportFiles(listed);
           } catch (error) {
+            if (request !== pickerSeq.current) return;
             setNotice({ tone: c.warn, text: '打开选择器失败：' + String((error && error.message) || error) });
           } finally {
-            setPickingDir(false);
+            if (request === pickerSeq.current) setPickingDir(false);
           }
         };
         const pickFile = function (file) {
+          if (busy || pickingDir) return;
           setImportPath(file.path);
           setImportPreview(null);
           doPreview(file.path);
@@ -2464,12 +2407,13 @@ window.__ModuleLoader__.load({
           { style: { marginTop: 10, padding: '10px 11px', border: '1px solid ' + c.border2, borderRadius: 11, background: c.layer2 } },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 } },
             h('span', { style: { color: c.sub, fontSize: 11.5, flex: 1, minWidth: 0 } }, '导入原著（txt / md，UTF-8 或 GB18030）'),
-            button({ small: true, icon: 'source', disabled: pickingDir, onClick: doPickDir, children: pickingDir ? '选择中…' : '选择目录' }),
+            button({ small: true, disabled: !!busy, onClick: closeImport, children: '取消导入' }),
+            button({ small: true, icon: 'source', disabled: pickingDir || !!busy, onClick: doPickDir, children: pickingDir ? '选择中…' : '选择目录' }),
           ),
           h('div', { style: { display: 'flex', gap: 6 } },
             h('input', {
-              type: 'text', value: importPath, placeholder: 'D:\\books\\我的原著.txt',
-              onChange: function (event) { setImportPath(event.target.value); setImportPreview(null); },
+              type: 'text', ref: importInput, autoFocus: true, disabled: !!busy || pickingDir, value: importPath, placeholder: 'D:\\books\\我的原著.txt',
+              onChange: function (event) { ++previewSeq.current; setImportPath(event.target.value); setImportPreview(null); },
               onKeyDown: function (event) { if (event.key === 'Enter') doPreview(); },
               style: {
                 flex: 1, minWidth: 0, appearance: 'none', border: '1px solid ' + c.border2,
@@ -2478,12 +2422,12 @@ window.__ModuleLoader__.load({
               },
             }),
             button({
-              small: true, disabled: preview && preview.phase === 'loading',
-              onClick: doPreview,
+              small: true, disabled: pickingDir || !!busy || preview?.phase === 'loading',
+              onClick: function () { doPreview(); },
               children: preview && preview.phase === 'loading' ? '解析中…' : '预览',
             }),
             preview && preview.phase === 'ready'
-              ? button({ variant: 'primary', small: true, disabled: busy === '导入', onClick: doImport, children: busy === '导入' ? '导入中…' : '确认导入' })
+              ? button({ variant: 'primary', small: true, disabled: !!busy || pickingDir, onClick: doImport, children: busy === '导入' ? '导入中…' : preview.data.duplicate ? '打开已有项目' : '确认导入' })
               : null,
           ),
           importFiles
@@ -2541,7 +2485,7 @@ window.__ModuleLoader__.load({
               )
             : null,
           h('div', { style: { color: c.faint, fontSize: 10.5, marginTop: 5, lineHeight: 1.6 } },
-            '「选择目录」走宿主原生目录选择器，再从这里挑文件；先预览分章，再确认导入（同一文件按 sha256 去重）。'),
+            '选择目录后点选文件，或直接填写路径预览。新原著将创建独立项目，原项目保持不变。'),
         );
       }
 
@@ -3150,7 +3094,7 @@ window.__ModuleLoader__.load({
       function plotView() {
         const body = plotSub === 'timeline' ? timelineList()
           : plotSub === 'threads' ? threadList()
-            : plotSub === 'analysis' ? h(AnalysisView, { face: face, project: activeProject() })
+            : plotSub === 'analysis' ? h(AnalysisView, { face, subRefresh, refresh: manualRefresh, refreshing, project: activeProject() })
               : eventList();
         const drawn = (book.timeline || []).filter(function (t) { return t.factCount > 0; }).length;
         return h('div', { style: { padding: '9px 10px 96px' } },
@@ -3560,7 +3504,7 @@ window.__ModuleLoader__.load({
           ),
           writing.phase === 'loading' ? h('div', { style: { color: c.faint, fontSize: 12, padding: 10 } }, '编译契约…')
             : writing.phase === 'error' ? h('div', { style: { color: c.error, fontSize: 12, padding: 10 } }, '编译失败：' + writing.error)
-              : writing.phase === 'empty' ? emptyState('还没有章节', '先在总览里导入原著。')
+              : writing.phase === 'empty' ? emptyState('还没有章节', '点击顶部的「导入原著」。')
                 : h('div', null,
                     showPrompt
                       ? h('div', { style: { marginBottom: 9 } },
@@ -3805,15 +3749,18 @@ window.__ModuleLoader__.load({
 
       // ── 内容路由 ────────────────────────────────────────────────────────────
       function content() {
+        if (importOpen) return h('div', { style: { padding: '0 12px 30px', overflowY: 'auto' } }, importPanel());
         if (state.phase === 'error') {
           return h('div', { style: { padding: 14 } }, emptyState('读不到项目状态', state.error || '', button({ small: true, onClick: refresh, children: '重试' })));
         }
         if (!data) {
           return h('div', { style: { padding: 14, color: c.faint, fontSize: 12 } }, '正在读取项目状态…');
         }
-        if (!book && !importOpen && tab !== 'comic' && tab !== 'hongguo') return overview();
-        if (tab === 'comic') return h(MediaView, { face: face, project: activeProject(), kind: 'comic' });
-        if (tab === 'hongguo') return h(MediaView, { face: face, project: activeProject(), kind: 'hongguo' });
+        if (!book && (!project || (tab !== 'comic' && tab !== 'hongguo'))) {
+          return emptyState('选择一本原著', '从上方切换已有项目，或点击「导入原著」创建新项目。');
+        }
+        if (tab === 'comic') return h(MediaView, { face, subRefresh, refresh: manualRefresh, refreshing, project: activeProject(), kind: 'comic' });
+        if (tab === 'hongguo') return h(MediaView, { face, subRefresh, refresh: manualRefresh, refreshing, project: activeProject(), kind: 'hongguo' });
         if (tab === 'canon') {
           if (!book) return emptyState('还没有设定数据', '先在「下一步」里导入原著；分析结果确认后，人物/势力/关系/世界/冲突会出现在这里。');
           const inner = sub === 'characters' ? characterGrid()
@@ -3925,7 +3872,7 @@ window.__ModuleLoader__.load({
         h(Styles, null),
         header,
         nextStrip(),
-        tabBar,
+        project ? tabBar : null,
         h('div', {
           style: {
             flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
@@ -4074,6 +4021,7 @@ window.__ModuleLoader__.load({
                       use: function (project) {
                         return runJson('/fic use ' + project + ' --json');
                       },
+                      leave: function () { return run('/fic leave'); },
                       enable: function () {
                         return run('/fic on');
                       },
@@ -4190,8 +4138,9 @@ window.__ModuleLoader__.load({
                       resolve: function (id, choice, project) {
                         return run('/fic resolve ' + id + ' ' + choice + withProject(project));
                       },
-                      importSource: function (file, project) {
-                        return run('/fic import ' + file + withProject(project));
+                      importSource: function (file, project, digest) {
+                        const line = '/fic import --path-uri ' + encodeURIComponent(file) + withProject(project);
+                        return digest ? runJson(line + ' --digest ' + digest + ' --json') : run(line);
                       },
                       checkDraft: function (id, text, project) {
                         return callRemote('checkDraft', { chapter: id, text: text, project: project || null });

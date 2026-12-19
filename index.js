@@ -16,7 +16,7 @@ import { loadProject, chapterBody, paths, readJson, writeJsonAtomic, saveCanon, 
 import { buildExports } from './lib/exports.mjs';
 import { createService } from './lib/service.mjs';
 import { loadMission, loadMissions, saveMission, clearMission, describeMission } from './lib/mission.mjs';
-import { ingestFile, readSourceText, splitChapters, bookTitleOf, MAX_BYTES } from './lib/ingest.mjs';
+import { ingestFile, importTarget, readSourceText, splitChapters, bookTitleOf, MAX_BYTES } from './lib/ingest.mjs';
 import { sha256 } from './lib/hash.mjs';
 import { confirmEntries, rejectEntries, resolveContradiction } from './lib/proposals.mjs';
 import { buildBook } from './lib/views.mjs';
@@ -41,7 +41,7 @@ export const inject = ['tools', 'commands'];
 
 const DEFAULTS = {
   root: process.cwd(),
-  project: 'fixture-a',
+  project: '',
   fixture: 'dsh-novel-fanfic/fixtures/fixture-a',
 };
 
@@ -61,17 +61,6 @@ function parameterSchema(fields) {
   };
 }
 
-/** 从 start 向上找含夹具的开发 checkout（cordis.patch.yml 的 root 没生效时的兜底）。 */
-function findRepoRoot(start) {
-  let dir = path.resolve(start);
-  for (;;) {
-    if (existsSync(path.join(dir, 'dsh-novel-fanfic', 'fixtures', 'fixture-a', 'ground-truth.json'))) return dir;
-    const parent = path.dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
-  }
-}
-
 /**
  * 插件配置：root 是工作目录（默认进程 cwd），project 是 `.dsh-novel-fanfic/<project>/`，
  * fixture 是夹具目录（相对 root）。v0.1 的场景元数据仍来自夹具 ground-truth。
@@ -82,7 +71,6 @@ export function apply(ctx, config = {}) {
     ...config,
     root: config.root
       || process.env.DSH_NOVEL_FANFIC_ROOT
-      || findRepoRoot(process.cwd())
       || process.cwd(),
   };
   const enabledAgents = new Set();
@@ -96,7 +84,9 @@ export function apply(ctx, config = {}) {
   try {
     const saved = JSON.parse(readFileSync(prefFile, 'utf8'));
     if (saved && typeof saved.enabled === 'boolean') preference.enabled = saved.enabled;
-    if (saved && typeof saved.project === 'string' && saved.project) preference.project = saved.project;
+    if (saved && typeof saved.project === 'string' && (!saved.root || saved.root === path.resolve(cfg.root))) {
+      preference.project = saved.project; // 空字符串表示用户已退出，不能退回配置里的旧项目。
+    }
   } catch {
     // 没有偏好文件就用关闭默认，不打扰用户。
   }
@@ -106,12 +96,12 @@ export function apply(ctx, config = {}) {
   const savePreference = (patch = {}) => {
     if (typeof patch === 'boolean') preference.enabled = patch;
     else if (patch && typeof patch.enabled === 'boolean') preference.enabled = patch.enabled;
-    if (patch && typeof patch.project === 'string' && patch.project) preference.project = patch.project;
+    if (patch && typeof patch.project === 'string') preference.project = patch.project;
     try {
       mkdirSync(stateDir, { recursive: true });
       writeFileSync(
         prefFile,
-        `${JSON.stringify({ enabled: preference.enabled, project: preference.project, updatedAt: new Date().toISOString() }, null, 2)}\n`,
+        `${JSON.stringify({ enabled: preference.enabled, root: path.resolve(cfg.root), project: preference.project, updatedAt: new Date().toISOString() }, null, 2)}\n`,
         'utf8',
       );
     } catch {
@@ -157,7 +147,7 @@ export function apply(ctx, config = {}) {
       : path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fixture-a');
     return {
       root,
-      project: String(args.project || preference.project || cfg.project),
+      project: String(args.project || (preference.project ?? cfg.project)),
       fixtureDir,
     };
   };
@@ -338,7 +328,7 @@ export function apply(ctx, config = {}) {
   ctx.tools.register({
     name: 'fic_source',
     description:
-      '管理原著来源。action=import（file=本地 txt/md 路径，UTF-8 或 GB18030，≤20MB，重复文件会被 sha256 拦下）、'
+      '管理原著来源。action=import（file=本地 txt/md 路径，UTF-8 或 GB18030，≤20MB，自动分配独立项目，重复内容打开原项目，禁止覆盖旧项目）、'
       + 'action=list（列出已导入的章节）、action=read（chapter=chNNN，读该章正文）、action=index（读确定性索引：人物候选/称呼/统计）。'
       + 'action=hongguo_search / hongguo_series / hongguo_episodes / hongguo_danmaku 读红果短剧元数据/分集/弹幕（只读；不取播放地址/内容密钥）。'
       + 'action=comic_list 列本地 CBZ/ZIP/图片目录页；action=comic_panels 对单页分格；action=comic_ocr 只对选中页做 Windows 内置 OCR（split=true 先分格再逐格 OCR；不整本、不装外部 OCR）。'
@@ -382,10 +372,16 @@ export function apply(ctx, config = {}) {
       if (action === 'import') {
         const file = String(args?.file || '');
         if (!file) return fail('action=import 需要 file。');
-        const res = await ingestFile({ root: c.root, project: c.project, file: path.resolve(c.root, file) });
-        if (res.duplicate) return ok(`重复文件：sha256 ${res.sha256} 已在项目中，未重复导入。`);
+        let res;
+        try {
+          res = await ingestFile({ root: c.root, project: args.project, current: c.project, file: path.resolve(c.root, file) });
+        } catch (error) {
+          return fail(String(error?.message || error));
+        }
+        if (path.resolve(c.root) === path.resolve(cfg.root)) savePreference({ project: res.project });
+        if (res.duplicate) return ok(`同一文件已在项目 ${res.project}，未重复导入。`);
         return ok(
-          `已导入 ${res.sourceId}：${res.chapters.length} 章 / ${res.meta?.chars ?? '?'} 字（${res.encoding || res.meta?.encoding}）。`
+          `已导入项目 ${res.project} · ${res.sourceId}：${res.chapters.length} 章 / ${res.meta?.chars ?? '?'} 字（${res.encoding || res.meta?.encoding}）。`
           + `\n章节：${res.chapters.slice(0, 12).map((ch) => ch.id).join('、')}${res.chapters.length > 12 ? `…（共 ${res.chapters.length} 章）` : ''}`,
         );
       }
@@ -875,8 +871,9 @@ export function apply(ctx, config = {}) {
       root: c.root,
       enabled: isOn({ session: { id: key } }),
       persisted: preference.enabled === true,
-      defaultProject: preference.project || cfg.project,
+      defaultProject: preference.project ?? cfg.project,
     };
+    if (!c.project) return { ...snap, imported: false };
     try {
       const canon = await loadFixture(c.fixtureDir);
       const chapters = canon.chapters || [];
@@ -927,6 +924,7 @@ export function apply(ctx, config = {}) {
       title: null, currentChapter: null, chapters: [], pending: [], contradictions: [], waivers: [], declarations: null,
       deltas: emptyDeltas(), book: null,
     };
+    if (!c.project) return { ...out, revision: null, missions: {} };
     // loaded 必须在 try 外声明：后面的 revision / exports / beat 摘要都要用它。
     let loaded = null;
     try {
@@ -1277,11 +1275,12 @@ export function apply(ctx, config = {}) {
   async function listProjects(currentId) {
     const root = ctxOf({}).root;
     const base = path.join(root, '.dsh-novel-fanfic');
-    const out = { ok: true, root, current: currentId || cfg.project, projects: [] };
+    const out = { ok: true, root, current: currentId || ctxOf({}).project, projects: [] };
     let entries = [];
     try {
       entries = await readdir(base, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
       return out;
     }
     for (const entry of entries) {
@@ -1327,30 +1326,18 @@ export function apply(ctx, config = {}) {
     const chapters = splitChapters(text);
     if (!chapters.length) throw new Error('没有识别到任何章节或分块，文本可能为空');
     const digest = sha256(text);
-    let duplicate = false;
-    let duplicateOf = null;
-    try {
-      const loaded = await loadProject(c.root, c.project);
-      if (loaded.project.sourceId) {
-        const meta = await readJson(loaded.paths.source(loaded.project.sourceId).meta, null);
-        if (meta && meta.sha256 === digest) {
-          duplicate = true;
-          duplicateOf = loaded.project.sourceId;
-        }
-      }
-    } catch {
-      // 项目还不存在时就是「全新导入」，不是错误。
-    }
+    const target = await importTarget(c.root, args.project, digest, c.project);
     return {
       ok: true,
       file: abs,
-      project: c.project,
+      project: target.project,
+      digest,
       encoding,
       chars: text.length,
       title: bookTitleOf(text, abs),
       chapterCount: chapters.length,
-      duplicate,
-      duplicateOf,
+      duplicate: target.duplicate,
+      duplicateOf: target.sourceId || null,
       chapters: chapters.map((ch) => ({ id: ch.id, ordinal: ch.ordinal, title: ch.title, chars: ch.body.length })),
     };
   }
@@ -1469,7 +1456,7 @@ export function apply(ctx, config = {}) {
     description: '同人工作室：/fic on 启用 fic_* 工具，/fic off 收起，/fic status 看状态。',
     // 带参数的命令必须声明 input：DSH 客户端只对「裸命令」直接执行，
     // 声明 input 后 `/fic on` 才会走 claim → execute，而不是被当成普通消息发给模型。
-    input: { hint: 'on | off | status [--json] | projects | use <项目> | panel | chapters | chapter <id> | contract <章> | search <词> | preview <file> | pickdir | files <目录> | check <章> --text <编码> | plan list|get|set|clear <章> … | delta list|add|remove|premise … | declare list|au|headcanon|typo … | waive <章> <detector/code> --quote <q> --reason <r> | unwaive <wv_id> | review | confirm <ids> | reject <ids> | resolve <fc> <choice> | import <file>（都可带 --project <项目>）' },
+    input: { hint: 'on | off | status [--json] | projects | use <项目> | leave | panel | chapters | chapter <id> | contract <章> | search <词> | preview <file> | pickdir | files <目录> | check <章> --text <编码> | plan list|get|set|clear <章> … | delta list|add|remove|premise … | declare list|au|headcanon|typo … | waive <章> <detector/code> --quote <q> --reason <r> | unwaive <wv_id> | review | confirm <ids> | reject <ids> | resolve <fc> <choice> | import <file>（都可带 --project <项目>）' },
     handler(invocation) {
       const key = keyOf(invocation?.agent);
       const parts = String(invocation?.rawInput || '').trim().split(/\s+/).filter(Boolean);
@@ -1487,10 +1474,12 @@ export function apply(ctx, config = {}) {
           return raw;
         }
       };
+      // 面板使用单个编码参数，防止路径中的空白和 -- 片段被命令分词改写。
+      const pathArg = () => parts[1] === '--path-uri' ? decodeFlag('--path-uri') : words.slice(1).join(' ');
       const projectArg = flagValue('--project');
       // 参数里可能混着 --json / --project <值> 这类开关；命令词和位置参数只数非开关项，
       // 开关自己的取值（--project 后面那个词）也要剔掉。
-      const words = parts.filter((p, i) => !p.startsWith('--') && parts[i - 1] !== '--project' && parts[i - 1] !== '--limit');
+      const words = parts.filter((p, i) => !p.startsWith('--') && parts[i - 1] !== '--project' && parts[i - 1] !== '--limit' && parts[i - 1] !== '--digest');
       const arg = (words[0] || '').toLowerCase();
       const scope = () => (projectArg ? { project: projectArg } : {});
       // 不传 --project 时留空，让 ctxOf 回落到「记住的项目」，再回落到配置默认。
@@ -1511,6 +1500,10 @@ export function apply(ctx, config = {}) {
       }
 
       // —— 切当前项目（面板页头选择器 / 导入后自动切） ——
+      if (arg === 'leave') {
+        savePreference({ project: '' });
+        return { kind: 'success', text: '已退出当前项目，原著和设定已保留。' };
+      }
       if (arg === 'use') {
         const target = String(words[1] || '').trim();
         if (!target) return { kind: 'error', text: '用法：/fic use <项目>' };
@@ -1633,7 +1626,7 @@ export function apply(ctx, config = {}) {
         })).catch((error) => ({ kind: 'error', text: `打开选择器失败：${String(error?.message || error)}` }));
       }
       if (arg === 'files') {
-        const dir = words.slice(1).join(' ');
+        const dir = pathArg();
         if (!dir) return { kind: 'error', text: '用法：/fic files <目录> [--json]' };
         return listImportFiles(dir).then((data) => ({
           kind: 'success',
@@ -1644,7 +1637,7 @@ export function apply(ctx, config = {}) {
       }
       // —— 导入预览（先看分章结果，再决定是否写入） ——
       if (arg === 'preview') {
-        const file = words.slice(1).join(' ');
+        const file = pathArg();
         if (!file) return { kind: 'error', text: '用法：/fic preview <本地 txt/md 路径> [--json]' };
         return previewImport(scope(), file).then((data) => ({
           kind: 'success',
@@ -1980,22 +1973,22 @@ export function apply(ctx, config = {}) {
           .catch((error) => ({ kind: 'error', text: String(error?.message || error) }));
       }
       if (arg === 'import') {
-        const file = words.slice(1).join(' ');
+        const file = pathArg();
         if (!file) return { kind: 'error', text: '用法：/fic import <本地 txt/md 路径>' };
-        const c = ctxOf(scope());
-        return ingestFile({ root: c.root, project: c.project, file })
-          .then((result) => {
-            // 导入成功后把这个项目设为当前项目：面板打开就是这本新书。
-            // revision 由 ingestFile 自己 +1（导入就是一次账本写入），这里不重复提交。
-            if (!result.duplicate) savePreference({ project: c.project });
-            return {
-              kind: 'success',
-              text: result.duplicate
-                ? `同一份文件已经导入过（sha256 ${String(result.meta?.sha256 || '').slice(0, 12)}），没有重复写入。`
-                : `已导入：${result.meta.chapters || '?'} · ${result.chapters.length} 章 · ${result.meta.chars} 字（${result.encoding || result.meta?.encoding}）`,
-            };
-          })
-          .catch((error) => ({ kind: 'error', text: String(error?.message || error) }));
+        const { root, project: current } = ctxOf(scope());
+        return ingestFile({
+          root, current, project: projectArg, file: path.resolve(root, file),
+          expectedDigest: parts.includes('--digest') ? flagValue('--digest') : undefined,
+        }).then((result) => {
+          savePreference({ project: result.project });
+          const text = result.duplicate
+            ? '该文件已导入，已打开原项目。'
+            : `已导入 ${result.chapters.length} 章 · ${result.meta.chars} 字`;
+          return {
+            kind: 'success',
+            text: json ? JSON.stringify({ project: result.project, duplicate: result.duplicate, text }) : text + ' · ' + result.project,
+          };
+        }).catch((error) => ({ kind: 'error', text: String(error?.message || error) }));
       }
       if (arg === 'on') {
         if (!key) return { kind: 'error', text: '当前没有可归属的会话，/fic 无法启用。' };

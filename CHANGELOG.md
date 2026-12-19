@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 0.4.7 — 2026-12-20 · 原著导入和项目切换
+
+- 修复 [#1](https://github.com/DrizzleGig/dsh-novel-fanfic/issues/1) 的空书库导入表单消失、已有书籍无法导入新书、预览按钮误用点击事件、目录和文件路径空格丢失等问题。
+- 新书默认使用独立项目。预览绑定文件内容，确认时检查文件变化，重复内容可打开原项目，已有目录禁止静默覆盖。切换和退出时清理上一本书的面板状态。
+- 刷新提供进度、结果和错误反馈，更新当前可见的媒体、分析、章节或契约数据。
+- 默认不主动选择 fixture-a，也不向上查找开发书库。旧书仍在原目录，原先依赖向上查找的用户可将插件 root 显式指向旧 .dsh-novel-fanfic 目录的上一级。
+- 增加 React 与 jsdom 界面回归、路径保真、重复导入、并发写入和退出后重开测试。新增依赖仅用于开发测试。
+
 ## 0.4.6 — 2026-12-19 · DSH 0.3.0-rc.4 linked 安装兼容修复
 
 - `package.json` 新增 `peerDependencies`：`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-typert-protocol`（均为 `*`，optional；`peerDependenciesMeta` 同步声明）。DSH 0.3.0-rc.4 对本地外部链接目录按声明的 peer 做运行时包解析；此前 `lib/remote.js` 的两个静态导入会报 `Cannot find package '@deepseek-ai/dsh-typert-protocol'`，导致 `novel-fanfic-remote` 启用失败。

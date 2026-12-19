@@ -4,14 +4,21 @@
 [![license](https://img.shields.io/npm/l/dsh-novel-fanfic.svg)](https://github.com/DrizzleGig/dsh-novel-fanfic/blob/main/LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/DrizzleGig/dsh-novel-fanfic.svg?style=social)](https://github.com/DrizzleGig/dsh-novel-fanfic/stargazers)
 
-## 本版本（v0.4.6，2026-12-19）
+## 本版本（v0.4.7，2026-12-20）
+
+- 修复 [#1](https://github.com/DrizzleGig/dsh-novel-fanfic/issues/1)。空书库和已有项目都可以从顶部导入原著。重复点击会聚焦路径框，刷新保留已填路径和预览。
+- 从顶部切换或退出项目。退出后保留书籍与设定，下次打开时可重新选择。
+- 新原著自动建立独立项目，已有项目不会被其他原著覆盖。面板支持含连续空格或 `--` 片段的路径。
+- 刷新会显示进度、完成时间或失败原因。漫画、红果和分析页也可以用顶部按钮刷新。
+
+## 历史版本（v0.4.6，2026-12-19）
 
 > DSH 0.3.0-rc.4 本地 `link:` 安装兼容修复：为 `lib/remote.js` 使用的两个 DSH 运行时包补上 optional `peerDependencies`，解决启用时 `novel-fanfic-remote` 找不到 `@deepseek-ai/dsh-typert-protocol` 的问题；没有运行时功能变更。
 
 - 新增 `peerDependencies`：`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-typert-protocol`（`*`，optional）；`peerDependenciesMeta` 同步声明。
 - 回归测试 **234/234**；`npm run check` 与 `check:licenses` 通过。
 
-## 上一版（v0.4.5，2026-11-30）
+## 历史版本（v0.4.5，2026-11-30）
 
 > README 发现性补丁：增加「和其他小说工具的区别」段与选型页链接；功能与 0.4.4 相同。
 
@@ -108,7 +115,9 @@ dsh plugin --profile web add github:DrizzleGig/dsh-novel-fanfic
 
 ### 3. 导入原著
 
-面板里点「导入原著」，或：
+点击顶部「导入原著」，填写路径后点「预览」，或用「选择目录」挑选文件。核对书名和分章后点「确认导入」。如需撤销本次选择，点「取消导入」。
+
+也可以用命令导入
 
 ```text
 /fic import D:/books/原著.txt
@@ -226,7 +235,7 @@ v0.1 只支持 TXT / Markdown（UTF-8 或 GB18030，≤20 MB）。导入后自�
 | `/fic declare list\|au\|headcanon\|typo` | 管理作者私设（AU / 私设 / 错名） |
 | `/fic confirm` / `reject` / `resolve` | 审阅 canon 提案与设定矛盾 |
 | `/fic search <词>` | 原文检索（章节 + 偏移 + 引文） |
-| `/fic projects` / `use <项目>` | 切换 `.dsh-novel-fanfic/` 下的项目 |
+| `/fic projects` / `/fic use <项目>` / `/fic leave` | 列出、切换或退出项目 |
 
 ## FAQ
 
@@ -273,7 +282,7 @@ Canon 是原著事实；Fic Canon 是「这一版同人正式生效的设定」�
 | 插件列表名 | 同人 |
 | 面板名 | 同人工作室 |
 | 包名 | `dsh-novel-fanfic` |
-| 版本 | v0.4.6 |
+| 版本 | v0.4.7 |
 | 运行环境 | Node.js ≥ 20 |
 | 外部依赖 | 零运行时依赖；红果 WASM 已 vendored |
 | 输入格式 | 原著 TXT / Markdown（UTF-8 / GB18030，≤20 MB）；漫画 CBZ/ZIP/图片；红果按名称搜索 |
@@ -281,7 +290,7 @@ Canon 是原著事实；Fic Canon 是「这一版同人正式生效的设定」�
 | 工具 | `fic_analyze` / `fic_avatar` / `fic_check` / `fic_contract` / `fic_lookup` / `fic_plan` / `fic_source` / `fic_state` |
 | 契约 | 九段 + 有本作设定时追加【本作】，总预算 ≤800 字 |
 | 检查器 | 12 项确定性检测；每条 finding 带位置 / 依据 / canonRef；OOC 只覆盖可核对的部分，不做 LLM 评分 |
-| 测试 | `npm test` 234/234 |
+| 测试 | `npm ci` 后运行 `npm test` |
 | 默认状态 | 关闭（`/fic on` 启用） |
 | 许可 | MIT |
 
@@ -309,7 +318,7 @@ Canon 是原著事实；Fic Canon 是「这一版同人正式生效的设定」�
 
 ## 共同作者
 
-**v0.1.0 共同作者：[MiyueWinter](https://github.com/MiyueWinter)** —— 文案、测试、设计与开发。
+**v0.1.0 共同作者：[@MiyueWinter](https://github.com/MiyueWinter)** —— 文案、测试、设计与开发。
 
 ## 喜欢它？
 

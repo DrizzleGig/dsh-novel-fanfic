@@ -243,7 +243,7 @@ test('导入仍走命令；草稿检查走 remote（不发命令）', async () =
   const checked = await face.checkDraft('ch002', draft, 'other');
   assert.equal(checked.chapter, 'ch002');
 
-  assert.deepEqual(executed, ['/fic import D:\\books\\a b.txt']);
+  assert.deepEqual(executed, ['/fic import --path-uri D%3A%5Cbooks%5Ca%20b.txt']);
   assert.deepEqual(remoteCalls[0].request, { chapter: 'ch002', text: draft, project: 'other' });
 });
 
