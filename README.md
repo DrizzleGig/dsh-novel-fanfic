@@ -1,10 +1,17 @@
 # 同人工作室 · DSH Novel Fanfic
 
-[![npm version](https://img.shields.io/npm/v/dsh-novel-fanfic)](https://www.npmjs.com/package/dsh-novel-fanfic)
-[![license](https://img.shields.io/badge/license-MIT-blue)](https://github.com/DrizzleGig/dsh-novel-fanfic/blob/main/LICENSE)
-[![stars](https://img.shields.io/github/stars/DrizzleGig/dsh-novel-fanfic)](https://github.com/DrizzleGig/dsh-novel-fanfic/stargazers)
+[![npm](https://img.shields.io/npm/v/dsh-novel-fanfic.svg)](https://www.npmjs.com/package/dsh-novel-fanfic)
+[![license](https://img.shields.io/npm/l/dsh-novel-fanfic.svg)](https://github.com/DrizzleGig/dsh-novel-fanfic/blob/main/LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/DrizzleGig/dsh-novel-fanfic.svg?style=social)](https://github.com/DrizzleGig/dsh-novel-fanfic/stargazers)
 
-## 本版本（v0.4.5，2026-11-30）
+## 本版本（v0.4.6，2026-12-19）
+
+> DSH 0.3.0-rc.4 本地 `link:` 安装兼容修复：为 `lib/remote.js` 使用的两个 DSH 运行时包补上 optional `peerDependencies`，解决启用时 `novel-fanfic-remote` 找不到 `@deepseek-ai/dsh-typert-protocol` 的问题；没有运行时功能变更。
+
+- 新增 `peerDependencies`：`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-typert-protocol`（`*`，optional）；`peerDependenciesMeta` 同步声明。
+- 回归测试 **234/234**；`npm run check` 与 `check:licenses` 通过。
+
+## 上一版（v0.4.5，2026-11-30）
 
 > README 发现性补丁：增加「和其他小说工具的区别」段与选型页链接；功能与 0.4.4 相同。
 
@@ -15,7 +22,7 @@
 - **关系卡重做**：去掉难读的“谁 \ 叫谁”矩阵，改成“A → B”关系卡；已确认优先、否则取最近一条，显示公开/私下称呼、起始章、主关系标记和改口记录；点卡看证据。
 - 其余 0.4.x 能力、测试与限制沿用 0.4.2；本补丁测试 **231/231**。
 
-## 上一版（v0.4.2，2026-11-26）
+## 更早（v0.4.2，2026-11-26）
 
 - **人物形象（0.4.0）**：人物卡 44px / 详情 64px 头像；Bangumi / AniList / Kitsu 官方角色图、百度网页搜图（Bing 可选）、本地上传；作者确认后才写入，hash/stale 失效回退；20 张真实官方图裁剪入库 20/20 confirmed。
 - **红果短剧（0.4.1）**：内置 `openhongguo` WASM；按短剧名称搜索 → 选一条登记 → 看分集/弹幕；只取元数据/分集/弹幕，**不暴露/不调用 `resolvePlayback`，不存播放地址或内容密钥**。
@@ -266,7 +273,7 @@ Canon 是原著事实；Fic Canon 是「这一版同人正式生效的设定」�
 | 插件列表名 | 同人 |
 | 面板名 | 同人工作室 |
 | 包名 | `dsh-novel-fanfic` |
-| 版本 | v0.4.5 |
+| 版本 | v0.4.6 |
 | 运行环境 | Node.js ≥ 20 |
 | 外部依赖 | 零运行时依赖；红果 WASM 已 vendored |
 | 输入格式 | 原著 TXT / Markdown（UTF-8 / GB18030，≤20 MB）；漫画 CBZ/ZIP/图片；红果按名称搜索 |
@@ -274,7 +281,7 @@ Canon 是原著事实；Fic Canon 是「这一版同人正式生效的设定」�
 | 工具 | `fic_analyze` / `fic_avatar` / `fic_check` / `fic_contract` / `fic_lookup` / `fic_plan` / `fic_source` / `fic_state` |
 | 契约 | 九段 + 有本作设定时追加【本作】，总预算 ≤800 字 |
 | 检查器 | 12 项确定性检测；每条 finding 带位置 / 依据 / canonRef；OOC 只覆盖可核对的部分，不做 LLM 评分 |
-| 测试 | `npm test` 231/231 |
+| 测试 | `npm test` 234/234 |
 | 默认状态 | 关闭（`/fic on` 启用） |
 | 许可 | MIT |
 

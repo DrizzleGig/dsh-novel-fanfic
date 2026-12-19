@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { apply, name, inject } from '../index.js';
@@ -194,4 +194,14 @@ test('/fic delta：本作设定可增删，list --json 读回', async () => {
   assert.equal(after.items.length, 0);
 });
 
+test('0.4.6 回归：DSH 运行时 peer 声明覆盖 remote 的 bare imports', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const remote = readFileSync(new URL('../lib/remote.js', import.meta.url), 'utf8');
+  const required = ['@deepseek-ai/dsh-session', '@deepseek-ai/dsh-typert-protocol'];
+  for (const name of required) {
+    assert.equal(pkg.peerDependencies?.[name], '*');
+    assert.equal(pkg.peerDependenciesMeta?.[name]?.optional, true);
+    assert.ok(remote.includes(`from '${name}'`), `remote.js 应保留 ${name} 的静态 import`);
+  }
+});
 

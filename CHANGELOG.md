@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 0.4.6 — 2026-12-19 · DSH 0.3.0-rc.4 linked 安装兼容修复
+
+- `package.json` 新增 `peerDependencies`：`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-typert-protocol`（均为 `*`，optional；`peerDependenciesMeta` 同步声明）。DSH 0.3.0-rc.4 对本地外部链接目录按声明的 peer 做运行时包解析；此前 `lib/remote.js` 的两个静态导入会报 `Cannot find package '@deepseek-ai/dsh-typert-protocol'`，导致 `novel-fanfic-remote` 启用失败。
+- 新增回归测试：manifest 必须声明上述 optional peer，且 `lib/remote.js` 的静态 import 与其一致。`npm test` 234/234，`npm run check` 与 `check:licenses` 通过。
+- 仅改 manifest、测试与文档，无运行时逻辑变更。
+
 ## 0.4.5 — 2026-11-30 · README 发现性补丁
 
 - README 增加「和其他小说工具的区别」段与选型页链接；首屏未改。
