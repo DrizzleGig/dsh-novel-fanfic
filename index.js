@@ -3,6 +3,7 @@
 // 设计约束见 docs/小说插件系列-fanfic-v0.1.0-步骤1-验收.md 与 README「插件」小节。
 
 import path from 'node:path';
+import { studioAction } from './lib/studio.mjs';
 import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { readFile, readdir, stat } from 'node:fs/promises';
@@ -870,6 +871,8 @@ export function apply(ctx, config = {}) {
       project: c.project,
       root: c.root,
       enabled: isOn({ session: { id: key } }),
+      controlled: conductorInstalled(),
+      usable: effectiveOn(isOn({ session: { id: key } }), key),
       persisted: preference.enabled === true,
       defaultProject: preference.project ?? cfg.project,
     };
@@ -931,6 +934,9 @@ export function apply(ctx, config = {}) {
       loaded = await loadProject(c.root, c.project);
       out.currentChapter = loaded.project.currentChapter || null;
       out.title = loaded.project.title || null;
+      out.sourceId = loaded.project.sourceId || null;
+      out.activeBranch = loaded.project.activeBranch || null;
+      out.studioCast = loaded.canon.characters.filter(c => c.status === 'confirmed').map(({ id, name }) => ({ id, name }));
       out.chapters = (loaded.index?.chapters || []).map((ch) => ({
         id: ch.id, title: ch.title || '', chars: ch.chars || 0, ordinal: ch.ordinal,
       }));
@@ -985,7 +991,7 @@ export function apply(ctx, config = {}) {
             id: e.id,
             bucket,
             kind: BUCKET_LABEL[bucket] || bucket,
-            label: clamp(entryLabel(bucket, e)),
+            label: clamp(entryLabel(bucket, e)), evidence: e.evidence?.[0] || null,
             chapter: e.chapter || e.fromChapter || e.evidence?.[0]?.chapter || null,
           });
         }
@@ -1876,19 +1882,19 @@ export function apply(ctx, config = {}) {
               return raw.split(sep).map((s) => s.trim()).filter(Boolean);
             };
             const mission = await saveMission(c.root, c.project, chapter, {
-              title: decodeFlag('--title'),
-              pov: decodeFlag('--pov'),
-              placeTime: decodeFlag('--place-time'),
-              goal: decodeFlag('--goal'),
-              arc: decodeFlag('--arc'),
-              readerExpectation: decodeFlag('--reader'),
+              title: flagValue('--title') ? decodeFlag('--title') : undefined,
+              pov: flagValue('--pov') ? decodeFlag('--pov') : undefined,
+              placeTime: flagValue('--place-time') ? decodeFlag('--place-time') : undefined,
+              goal: flagValue('--goal') ? decodeFlag('--goal') : undefined,
+              arc: flagValue('--arc') ? decodeFlag('--arc') : undefined,
+              readerExpectation: flagValue('--reader') ? decodeFlag('--reader') : undefined,
               anchors: flagValue('--anchors') ? splitFlag('--anchors') : undefined,
               beats: flagValue('--beats') ? splitFlag('--beats') : undefined,
               avoid: flagValue('--avoid') ? splitFlag('--avoid') : undefined,
               openQuestions: flagValue('--open') ? splitFlag('--open') : undefined,
               targetChars: flagValue('--target-chars') ? Number(flagValue('--target-chars')) : undefined,
               status: decodeFlag('--status') || undefined,
-              sourceChapter: decodeFlag('--source-chapter'),
+              sourceChapter: flagValue('--source-chapter') ? decodeFlag('--source-chapter') : undefined,
               canonRevision: (await readRevision(c.root, c.project)).revision,
             });
             const committed = await commitWrite(c, { kind: 'mission' });
@@ -2007,7 +2013,7 @@ export function apply(ctx, config = {}) {
           optedOut.add(key);
         }
         savePreference(false);
-        return { kind: 'success', text: '同人工作室已收起，fic_* 工具从本会话移除；这个选择也记住了（下次启动同样关闭）。' };
+        return { kind: 'success', text: '已关闭本会话的同人工具。下次启动时沿用此偏好，侧栏仍可使用。' };
       }
       const on = isOn({ session: { id: key } });
       const installed = conductorInstalled();
@@ -2049,6 +2055,23 @@ export function apply(ctx, config = {}) {
       },
       async media(agent, request = {}) {
         return await mediaAction(request);
+      },
+      // 仅允许侧栏现有的数据操作，复用 /fic 的校验与提交逻辑。
+      // 工具开关仍由会话显式执行。不可转发其他宿主命令。
+      async updatePanel(agent, request = {}) {
+        const op = request.operation;
+        if (typeof op !== 'string' || /[\r\n\0]/.test(op) ||
+            !/^(?:use |leave$|plan (?:set|clear) |waive |unwaive |declare |delta (?:premise|remove|add) |confirm |reject |resolve |import --path-uri )/.test(op)) {
+          throw new Error('无效的侧栏操作。');
+        }
+        if (op.startsWith('import ') && !/ --digest [a-f0-9]{64} --json$/i.test(op)) {
+          throw new Error('请先预览原著，再确认导入。');
+        }
+        return panelView.dispatch(agent, op);
+      },
+      async studio(agent, request = {}) {
+        if (!request.project) throw new Error('请先选择一本书。');
+        return studioAction(ctxOf({ project: request.project }), request, commitWrite);
       },
       async analysis(agent, request = {}) {
         return await analysisReport(request);

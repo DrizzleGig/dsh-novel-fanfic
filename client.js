@@ -1,7 +1,4 @@
-// DSH 侧边栏（右侧栏）客户端：同人「原著档案」面板。
-// 信息架构按 docs/小说插件系列-fanfic-侧边栏IA-v1.md 与效果图 fanfic-sidebar-ia-v1.png：
-//   4 个一级区（总览/设定/剧情/原文）+ 5 个设定子区（人物/势力/关系/世界/冲突）
-//   + 审阅徽标（右上）+ 写作抽屉（右下）。
+// 同人工作室 · 本章 / 原著（含漫画与红果） / 本作 / 剧情。
 // 数据来自宿主的面板 read remote（0.2.3 起）：客户端不读文件、不复制 canon 逻辑；
 // 写入与编译都在宿主（index.js）完成，这里只做展示与触发。
 // 注意：读数据不许再借 `/fic ... --json` 命令——commands.execute() 会往会话日志写行。
@@ -39,7 +36,7 @@ window.__ModuleLoader__.load({
     const PANEL_METHODS = [
       'identity', 'getPanel', 'listProjects', 'getChapter', 'getContract', 'getPlan',
       'search', 'previewImport', 'listImportFiles', 'checkDraft', 'pickDirectory', 'getDeltas',
-      'getAvatar', 'avatar', 'media', 'analysis',
+      'getAvatar', 'avatar', 'media', 'analysis', 'studio', 'updatePanel',
     ];
     const TYPERT_REMOTE = {
       package: 'dsh-novel-fanfic',
@@ -93,7 +90,7 @@ window.__ModuleLoader__.load({
     };
 
     // ── 样式层（v0.2.0 重设计）────────────────────────────────────────────────
-    // 只为「新的骨架」服务：顶栏 / 下一步 / 一级 tab / chips / 卡片 / sheet / 任务卡。
+    // 面板布局与控件样式。
     // 颜色全部映射到宿主 token（hex 只是 fallback），深色跟随宿主，不自建开关。
     const CORE_CSS = [
       '.fic-panel{--fic-ink:var(--dsw-alias-label-primary,#1b2027);',
@@ -213,10 +210,87 @@ window.__ModuleLoader__.load({
       '@keyframes fic-up{from{transform:translateY(14px);opacity:.72;}to{transform:none;opacity:1;}}',
       '.fic-link{border:0;background:transparent;padding:0;cursor:pointer;color:var(--fic-brand);font-family:inherit;font-size:11.5px;}',
       '.fic-link.muted{color:var(--fic-ink3);}',
+      '.fic-panel{container-type:inline-size;}.fic-canon{display:flex;flex-direction:column;flex:1;min-height:0;}',
+      '.fic-panel :is(button,select,input,textarea):focus-visible{outline:2px solid var(--fic-brand)!important;outline-offset:-2px;}',
+      '.fic-chips{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;padding:9px 10px 3px;}',
+      '.fic-chip{padding:0 2px;min-width:0;justify-content:center;gap:3px;border-radius:7px;height:30px;}',
+      '.fic-chip .n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+      '.fic-tab{font-size:12.5px;font-weight:500;}',
+      '.fic-next{align-items:center;margin:8px 10px 0;border-radius:9px;}',
+      '.fic-head{padding:10px 12px;}',
+      '.fic-acc-head:is(button){background:transparent;width:100%;border:0;font:inherit;text-align:left;}',
+      '.fic-acc-head:is(button):hover{background:var(--fic-surface2);}',
+      '.fic-prompt-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;}',
+      '.fic-prompt-row select{flex-basis:100%!important;font-size:12.5px!important;min-height:30px;}',
+      '@container (max-width:470px){.fic-chip .n,.fic-tab .n,.fic-next-kicker{display:none;}}',
+      '@container (max-width:340px){.fic-head .fic-ver{display:none;}.fic-head-row{gap:5px;}.fic-chip{gap:1px;}}',
     ].join('');
 
+    const STUDIO_CSS = `
+      .fic-panel { --fic-accent:light-dark(#126658,#84dcc0); --fic-warn:light-dark(#874807,#ffcb83); --fic-wash:color-mix(in srgb,var(--fic-accent) 9%,var(--fic-surface)); }
+      .fic-panel .fic-head{border:0;padding:12px 15px 4px}
+      .fic-panel .fic-title{font-size:16px;white-space:nowrap}
+      .fic-panel .fic-head-row{gap:6px}
+      .fic-panel .fic-head-row button{min-height:28px}
+      .fic-switch,.fic-books,.fic-between,.fic-studio-title,.fic-actions,.fic-checkrow,.fic-source-nav{display:flex;align-items:center;gap:7px}
+      .fic-panel .fic-switch{border:0;border-radius:6px;cursor:pointer;font:inherit;font-size:12px;background:transparent;color:var(--fic-ink2);padding:3px 6px;white-space:nowrap}
+      .fic-switch span{width:7px;height:7px;background:currentColor;border-radius:100%}
+      .fic-panel .fic-switch.active{color:var(--fic-accent)}
+      .fic-panel .fic-books{margin:8px 0;min-width:0}
+      .fic-books select{height:30px;min-width:0;font-size:13px!important}
+      .fic-panel .fic-current,.fic-studio select,.fic-formlabel input{appearance:auto;width:100%;font:inherit;padding:7px 8px;min-height:34px;border:1px solid var(--fic-line);border-radius:8px;background:var(--fic-surface2);color:var(--fic-ink)}
+      .fic-feedback:not(:empty){margin:6px 0 2px;font-size:12px;overflow-wrap:anywhere;max-height:70px;overflow:auto}
+      .fic-panel .fic-tabs{padding:0 10px;background:var(--fic-surface)}
+      .fic-panel .fic-tab{font-size:13px;height:39px}
+      .fic-panel .fic-chip[aria-pressed=true]{background:var(--fic-accent);color:light-dark(white,#132924);border-color:transparent}
+      .fic-panel .fic-tab[aria-selected=true]{color:var(--fic-accent);border-color:var(--fic-accent);background:transparent}
+      .fic-panel .fic-home{background:var(--fic-surface);padding:16px;overflow:auto;flex:1;min-height:0;font-size:13px;line-height:1.65}
+      .fic-home p,.fic-studio p{margin:5px 0 9px;line-height:1.7;color:var(--fic-ink2)}
+      .fic-home small,.fic-bottom small,.fic-studio small,.fic-route small{display:block;font-size:12px;color:var(--fic-ink3);line-height:1.6}
+      .fic-panel .fic-goal{margin-bottom:18px;word-break:break-word}
+      .fic-home details{margin-top:6px;color:var(--fic-ink2)}
+      .fic-home summary{cursor:pointer}
+      .fic-between{justify-content:space-between;margin-bottom:5px}
+      .fic-between span{color:var(--fic-ink3)}
+      .fic-goal>b{display:block;font-size:16px;line-height:1.65;margin:3px 0 5px}
+      .fic-callout{padding:13px 14px;margin:12px 0 18px;border-radius:11px;background:var(--fic-wash);color:var(--fic-accent);border:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+      .fic-callout.warning{color:var(--fic-warn);background:color-mix(in srgb,var(--fic-warn) 10%,var(--fic-surface))}
+      .fic-panel .fic-btn.primary{background:var(--fic-accent);color:light-dark(white,#132924);border-color:transparent}
+      .fic-panel .fic-btn:not(:disabled):hover{filter:brightness(.96)}
+      .fic-panel .fic-btn.primary:not(:disabled):hover{filter:brightness(1.1)}
+      .fic-panel .fic-link{font-size:12px;color:var(--fic-accent);display:inline-flex;align-items:center;gap:4px;min-height:26px}
+      .fic-panel .fic-route,.fic-panel .fic-proof{color:inherit;font:inherit;display:flex;gap:12px;align-items:center;width:100%;text-align:left;border:none;border-bottom:1px solid var(--fic-line);background:transparent;padding:13px 2px;cursor:pointer;line-height:1.7}
+      .fic-route span{flex:1}
+      .fic-route svg{color:var(--fic-ink3)}
+      .fic-panel .fic-proof{background:var(--fic-wash);border-left:2px solid var(--fic-accent);padding:8px 10px;font-size:12px;overflow-wrap:anywhere}
+      .fic-panel :is(.fic-route,.fic-switch,.fic-proof,.fic-source-nav button):hover{background:var(--fic-surface2)}
+      .fic-panel .fic-bottom{padding:12px 16px 10px;flex:none;border-top:1px solid var(--fic-line);background:var(--fic-surface);text-align:center}
+      .fic-panel .fic-bottom .fic-btn{height:auto;min-height:37px;font-size:13px;justify-content:center;align-items:center;gap:6px;display:inline-flex;cursor:pointer}
+      .fic-panel .fic-bottom .fic-btn:disabled{cursor:default}
+      .fic-bottom .primary{flex:1}
+      .fic-bottom small{margin-top:6px}
+      .fic-studio,.fic-review-person,.fic-formlabel{display:flex;flex-direction:column;gap:9px}
+      .fic-studio{font-size:13px;overflow-wrap:anywhere}
+      .fic-studio-title{font-size:15px}
+      .fic-panel .fic-sheet{max-height:94%}
+      .fic-panel .fic-sheet-body{min-height:0;scrollbar-width:thin}
+      .fic-panel .fic-studio .fic-btn{height:auto;min-height:32px;justify-content:center}
+      .fic-panel .fic-actions{flex-wrap:wrap}
+      .fic-panel .fic-review-person{padding:10px 0;border-bottom:1px solid var(--fic-line)}
+      .fic-panel .fic-checkrow{min-height:29px;cursor:pointer}
+      .fic-checkrow input{width:16px;height:16px;accent-color:var(--fic-accent)}
+      .fic-panel .fic-source-nav{padding:8px 10px 0;gap:3px}
+      .fic-source-nav button:not(.fic-link){font:inherit;cursor:pointer;background:transparent;color:var(--fic-ink2);border:none;border-radius:6px;padding:5px 8px}
+      .fic-source-nav button[aria-pressed=true]:not(.fic-link){background:var(--fic-wash);color:var(--fic-accent)}
+      .fic-source-nav .fic-link{margin-left:auto}
+      .fic-notice{box-shadow:0 3px 18px #0002;pointer-events:none}
+      .fic-notice button{pointer-events:auto;min-width:24px}
+      @container(max-width:310px){.fic-panel .fic-bottom,.fic-panel .fic-head{padding-inline:9px}.fic-panel .fic-bottom .fic-btn{padding:0 6px;font-size:12px}.fic-panel .fic-title{font-size:14px}}
+    `;
+
+
     function Styles() {
-      return h('style', { 'data-novel-fanfic': '' }, CORE_CSS);
+      return h('style', { 'data-novel-fanfic': '' }, CORE_CSS + STUDIO_CSS);
     }
 
 
@@ -224,6 +298,8 @@ window.__ModuleLoader__.load({
     const ICONS = {
       overview: ['M3 4h7v7H3z', 'M14 4h7v4h-7z', 'M14 11h7v9h-7z', 'M3 14h7v6H3z'],
       settings: ['M9 3.6a2 2 0 0 1 3.8 0l.4 1.2 1.2-.3a2 2 0 0 1 2.3 2.3l-.3 1.2 1.2.4a2 2 0 0 1 0 3.8l-1.2.4.3 1.2a2 2 0 0 1-2.3 2.3l-1.2-.3-.4 1.2a2 2 0 0 1-3.8 0l-.4-1.2-1.2.3a2 2 0 0 1-2.3-2.3l.3-1.2-1.2-.4a2 2 0 0 1 0-3.8l1.2-.4-.3-1.2a2 2 0 0 1 2.3-2.3l1.2.3z', 'M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2z'],
+      book: ['M12 6C8 3 5 3 2 4v15c4-1 7-1 10 2 3-3 6-3 10-2V4c-3-1-6-1-10 2v15M6 8l3 .8M6 12l3 .8'],
+      pane: ['M3 4h18v16H3zM14 4v16'],
       plot: ['M3 5.5 10 3l7 2.5v12L10 20l-7-2.5z', 'M10 3v17'],
       source: ['M6 3h8l4 4v14H6z', 'M14 3v4h4', 'M8.5 12h7', 'M8.5 15.5h5'],
       user: ['M12 4.2a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2z', 'M4.8 20c.6-3.6 3.6-5.6 7.2-5.6s6.6 2 7.2 5.6'],
@@ -353,8 +429,8 @@ window.__ModuleLoader__.load({
         justifyContent: 'center',
         gap: 5,
         border: '1px solid ' + (variant === 'primary' ? 'transparent' : c.border2),
-        background: variant === 'primary' ? c.brand : variant === 'soft' ? c.layer2 : 'transparent',
-        color: variant === 'primary' ? c.onBrand : props.tone || c.text,
+        background: variant === 'primary' ? 'var(--fic-accent)' : variant === 'soft' ? c.layer2 : 'transparent',
+        color: variant === 'primary' ? 'light-dark(white,#132924)' : props.tone || c.text,
         borderRadius: 8,
         padding: props.small ? '3px 9px' : '5px 11px',
         fontSize: props.small ? 11.5 : 12.5,
@@ -694,6 +770,24 @@ window.__ModuleLoader__.load({
 
     // ── 抽屉（底部升起的详情层） ───────────────────────────────────────────────
     function Sheet(props) {
+      const box = React.useRef(null);
+      React.useLayoutEffect(function () {
+        const opener = document.activeElement;
+        const dialog = box.current;
+        dialog.querySelector('button[title^="关闭"]')?.focus();
+        return () => { if (opener?.isConnected) opener.focus?.({ preventScroll: true }); };
+      }, []);
+      const cycle = function (event) {
+        if (event.key !== 'Tab') return;
+        const items = Array.from(box.current.querySelectorAll('button,select,input,textarea,a[href],[tabindex]'))
+          .filter(node => node.tabIndex >= 0 && !node.disabled && node.getClientRects().length);
+        const first = items[0], last = items[items.length - 1];
+        if (!first) return;
+        if ((event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      };
       return h(
         'div',
         {
@@ -703,8 +797,8 @@ window.__ModuleLoader__.load({
         h(
           'div',
           {
-            className: 'fic-sheet',
-            role: 'dialog',
+            className: 'fic-sheet', ref: box, onKeyDown: cycle,
+            role: 'dialog', 'aria-label': typeof props.title === 'string' ? props.title : props.label || '同人工作室详情',
             'aria-modal': 'true',
             onClick: function (event) { event.stopPropagation(); },
           },
@@ -1727,18 +1821,34 @@ window.__ModuleLoader__.load({
       const activeProject = function () { return project || undefined; };
       const pinned = React.useRef(props.target);
       const reads = React.useRef(0);
+      const wake = React.useRef({ timer: null, attempts: 0 });
       const importInput = React.useRef(null);
+      const panelBox = React.useRef(null);
+      const chapterSeq = React.useRef(0);
+      const studioSeq = React.useRef(0);
+      const contractSeq = React.useRef(0);
+      const checkSeq = React.useRef(0);
+      const draftCache = React.useRef(new Map());
+      const goalBox = React.useRef(null);
+      const draftBox = React.useRef(null);
+      const reportBox = React.useRef(null);
       const previewSeq = React.useRef(0);
       const pickerSeq = React.useRef(0);
       const subRefresh = React.useRef(null);
       const [feedback, setFeedback] = React.useState('');
       const [projects, setProjects] = React.useState([]);
-      const [tab, setTab] = React.useState('canon');
+      const [tab, setTab] = React.useState('write');
       const [sub, setSub] = React.useState('characters');
       const [worldSub, setWorldSub] = React.useState('rules');
       const [plotSub, setPlotSub] = React.useState('timeline');
+      const [restoreSource, setRestoreSource] = React.useState(null);
       const [sheet, setSheet] = React.useState(null);
       const [notice, setNotice] = React.useState(props.message ? { tone: c.success, text: props.message } : null);
+      React.useEffect(() => {
+        if (!notice || notice.tone === c.error) return;
+        const timer = window.setTimeout(() => setNotice(null), 3400);
+        return () => window.clearTimeout(timer);
+      }, [notice]);
       const [busy, setBusy] = React.useState('');
       const [query, setQuery] = React.useState('');
       const [roleFilter, setRoleFilter] = React.useState('all');
@@ -1762,7 +1872,27 @@ window.__ModuleLoader__.load({
       const [searchResult, setSearchResult] = React.useState(null);
       const [writing, setWriting] = React.useState({ chapter: '', phase: 'idle', tags: null, markdown: '', draft: '', checked: null, error: null });
       // 章节任务卡的编辑草稿（v0.2.0）：{ chapter, goal, arc, beats, openQuestions }
-      const [missionDraft, setMissionDraft] = React.useState(null);
+      const [missionEdits, setMissionEdits] = React.useState({});
+      const usableChapters = chapters => chapters.filter(ch => ch.id !== 'ch000');
+      function beginMission(id) {
+        setTab('write');
+        setMissionEdits(prev => prev[id] ? prev : { ...prev, [id]: {
+          chapter: id, open: true, goal: '', arc: '', beats: '', openQuestions: '',
+        } });
+        requestAnimationFrame(() => goalBox.current?.focus());
+      }
+      React.useEffect(function () {
+        if (sheet?.kind !== 'writing' || sheet.section !== 'check' || writing.phase !== 'ready') return;
+        const input = draftBox.current;
+        input?.focus({ preventScroll: true });
+        input?.scrollIntoView?.({ block: 'start' });
+      }, [sheet, writing.phase, writing.chapter]);
+
+      React.useEffect(() => {
+        if (writing.checked && sheet?.kind === 'writing' && writing.phase === 'ready') {
+          reportBox.current?.scrollIntoView?.({ block: 'start' });
+        }
+      }, [writing.checked, writing.phase, sheet?.kind]);
 
       // 只同步当前可见的正文、检索结果或契约，保留未提交的写作草稿。
       React.useEffect(function () {
@@ -1781,7 +1911,7 @@ window.__ModuleLoader__.load({
             const result = await face.search(searchTerm.trim(), project);
             if (active) setSearchResult(result);
           };
-        } else if ((tab === 'write' || sheet?.kind === 'writing') && writing.chapter) {
+        } else if (sheet?.kind === 'writing' && writing.chapter) {
           const id = writing.chapter;
           reload = async function () {
             const contract = await face.contract(id, project);
@@ -1799,6 +1929,8 @@ window.__ModuleLoader__.load({
 
       const refresh = React.useCallback(async function (manual) {
         const seq = ++reads.current;
+        clearTimeout(wake.current.timer);
+        if (manual) wake.current.attempts = 0;
         setFeedback('');
         setState(function (prev) { return { phase: prev.data ? 'refreshing' : 'loading', data: prev.data, error: null }; });
         const results = await Promise.allSettled([
@@ -1814,21 +1946,33 @@ window.__ModuleLoader__.load({
         if (extra.status === 'rejected') problems.push('当前页刷新失败：' + (extra.reason?.message || extra.reason));
         if (panel.status === 'rejected' || !panel.value) {
           const error = String(panel.reason?.message || panel.reason || '面板没有返回内容');
+          // DSH 冷启动时可能先恢复侧栏，随后才挂载会话。只重试读取，不重发用户操作。
+          if (error.includes('会话尚未加载') && wake.current.attempts < 5) {
+            const delay = [350, 750, 1500, 3000, 5500][wake.current.attempts++];
+            setFeedback('正在连接会话…');
+            wake.current.timer = setTimeout(() => {
+              if (seq === reads.current) refresh();
+            }, delay);
+            return;
+          }
           setState(prev => ({ phase: prev.data ? 'ready' : 'error', data: prev.data, error }));
           problems.push('项目读取失败：' + error);
         } else {
+          wake.current.attempts = 0;
           const data = panel.value;
           if (data.error) problems.push('项目读取失败：' + data.error);
           pinned.current = data.project || '';
+          setWriting(prev => prev.checked && prev.revision !== data.revision ? { ...prev, checked: null } : prev);
           setState({ phase: 'ready', data, error: null });
         }
         if (problems.length) setFeedback(problems.join(' · '));
         else if (manual === true) setFeedback('已刷新 · ' + new Date().toLocaleTimeString());
+        return panel.status === 'fulfilled' ? panel.value?.revision : null;
       }, [face.load, face.projects]);
 
       React.useEffect(function () {
         refresh();
-        return function () { ++reads.current; };
+        return function () { ++reads.current; clearTimeout(wake.current.timer); };
       }, [refresh]);
       const refreshing = state.phase === 'loading' || state.phase === 'refreshing';
       function manualRefresh() { return refresh(true); }
@@ -1844,14 +1988,15 @@ window.__ModuleLoader__.load({
 
       React.useEffect(function () {
         const onKey = function (event) {
-          if (event.key === 'Escape') {
-            if (sheet) setSheet(null);
+          if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented && (panelBox.current?.contains(document.activeElement) || ((sheet || restoreSource || importOpen) && document.activeElement === document.body && panelBox.current?.getClientRects().length))) {
+            if (sheet) { event.stopPropagation(); returnSheet(); }
+            else if (chapterView && !importOpen) { event.stopPropagation(); fromSource(); }
             else if (importOpen && !busy) closeImport();
           }
         };
         document.addEventListener('keydown', onKey);
         return function () { document.removeEventListener('keydown', onKey); };
-      }, [sheet, importOpen, busy]);
+      }, [sheet, importOpen, busy, restoreSource, chapterView]);
 
       const data = state.data;
       const book = (data && data.book) || null;
@@ -1861,8 +2006,17 @@ window.__ModuleLoader__.load({
         if (data && data.deltas && premiseDraft === null) setPremiseDraft(data.deltas.premise || '');
       }, [data, premiseDraft]);
       const status = (data && data.status) || {};
-      const enabled = Boolean(status.enabled);
+      const enabled = status.usable ?? Boolean(status.enabled);
       const chapters = (book && book.chapters) || (data && data.chapters) || [];
+      const scenes = usableChapters(chapters);
+      const activeChapter = writing.chapter || scenes.find(ch => ch.id === data?.currentChapter)?.id || scenes[0]?.id || '';
+      const missionDraft = missionEdits[activeChapter] || null;
+      const setMissionDraft = value => setMissionEdits(prev => {
+        const next = { ...prev };
+        if (value) next[value.chapter] = value;
+        else delete next[activeChapter];
+        return next;
+      });
       const pending = (data && data.pending) || [];
       const contradictions = (data && data.contradictions) || [];
       const reviewCount = pending.length + contradictions.length;
@@ -1901,16 +2055,23 @@ window.__ModuleLoader__.load({
       }, [refresh]);
 
       const openChapter = React.useCallback(async function (id, focus) {
+        const seq = ++chapterSeq.current;
         setTab('canon'); setSub('source');
         setSheet(null);
         setChapterView({ id: id, title: chapterTitle(id), phase: 'loading', text: '', error: null, focus: focus || null });
         try {
           const body = await face.chapter(id, project || undefined);
+          if (seq !== chapterSeq.current) return;
           setChapterView({ id: id, title: body.title || chapterTitle(id), phase: 'ready', text: body.text || '', error: null, chars: body.chars, focus: focus || null });
         } catch (error) {
+          if (seq !== chapterSeq.current) return;
           setChapterView({ id: id, title: chapterTitle(id), phase: 'error', text: '', error: String((error && error.message) || error), focus: focus || null });
         }
       }, [face.chapter, chapters, project]);
+
+      const revealHit = React.useCallback(function (node) {
+        node?.scrollIntoView?.({ block: 'center' });
+      }, []);
 
       const doSearch = React.useCallback(async function () {
         const term = String(searchTerm || '').trim();
@@ -1926,58 +2087,67 @@ window.__ModuleLoader__.load({
         }
       }, [face.search, searchTerm, project]);
 
-      const openWriting = React.useCallback(async function (chapterId) {
-        const pick = chapterId || (data && data.currentChapter) || (chapters[0] && chapters[0].id) || '';
-        setSheet({ kind: 'writing' });
-        setWriting({ chapter: pick, phase: 'loading', tags: null, markdown: '', draft: '', checked: null, error: null });
-        if (!pick) { setWriting({ chapter: '', phase: 'empty', tags: null, markdown: '', draft: '', checked: null, error: null }); return; }
-        try {
-          const contract = await face.contract(pick, project || undefined);
-          setWriting({ chapter: pick, phase: 'ready', tags: contract.tags || null, markdown: contract.markdown || '', draft: '', checked: null, error: null });
-        } catch (error) {
-          setWriting({ chapter: pick, phase: 'error', tags: null, markdown: '', draft: '', checked: null, error: String((error && error.message) || error) });
+      // 同一项目内分章暂存，换项目由 React key 整体清理。过期请求不得回写新章。
+      async function switchWritingChapter(id) {
+        if (!id) return;
+        const seq = ++contractSeq.current;
+        ++checkSeq.current;
+        setWaiveDraft(null);
+        setPromoteDraft(null);
+        setShowPrompt(false);
+        setWriting(prev => ({
+          chapter: id, phase: 'loading', tags: null, markdown: '', error: null,
+          draft: draftCache.current.get(id) || '',
+          checked: prev.chapter === id ? prev.checked : null,
+        }));
+        if (!cast.length) {
+          setWriting(prev => ({ ...prev, phase: 'idle' }));
+          return;
         }
-      }, [data, chapters, face.contract]);
-
-      const switchWritingChapter = React.useCallback(async function (id) {
-        // 切章先清掉上一章的契约与检查结果：加载期间不能让人看到「上一章的契约」配这一章的标题。
-        setWriting(function (prev) { return Object.assign({}, prev, { chapter: id, phase: 'loading', tags: null, markdown: '', checked: null, error: null }); });
         try {
           const contract = await face.contract(id, project || undefined);
-          setWriting(function (prev) {
-            // 回包可能是慢的那一次：章节已经被切走就丢弃。
-            if (prev.chapter !== id) return prev;
-            return Object.assign({}, prev, { chapter: id, phase: 'ready', tags: contract.tags || null, markdown: contract.markdown || '', error: null });
+          if (seq !== contractSeq.current) return;
+          setWriting(prev => prev.chapter !== id ? prev : {
+            ...prev, phase: 'ready', tags: contract.tags || null, markdown: contract.markdown || '', error: null,
           });
         } catch (error) {
-          setWriting(function (prev) {
-            if (prev.chapter !== id) return prev;
-            return Object.assign({}, prev, { phase: 'error', error: String((error && error.message) || error) });
-          });
+          if (seq !== contractSeq.current) return;
+          setWriting(prev => prev.chapter !== id ? prev : { ...prev, phase: 'error', error: String(error?.message || error) });
         }
-      }, [face.contract, project]);
+      }
+      function openWriting(id, section) {
+        setSheet({ kind: 'writing', section });
+        if (!id) { setWriting(prev => ({ ...prev, phase: 'empty' })); return; }
+        const task = switchWritingChapter(id);
+        setShowPrompt(section === 'prompt');
+        return task;
+      }
 
-      const doCheck = React.useCallback(async function () {
+      const doCheck = React.useCallback(async function (revision) {
         const body = String(writing.draft || '');
         if (!body.trim()) { setNotice({ tone: c.warn, text: '先把一段草稿贴进来。' }); return; }
         if (!writing.chapter) { setNotice({ tone: c.warn, text: '先选一章。' }); return; }
+        const seq = ++checkSeq.current;
         setBusy('检查');
+        setWriting(prev => ({ ...prev, checked: null }));
         try {
           const result = await face.checkDraft(writing.chapter, body, project || undefined);
-          setWriting(function (prev) { return Object.assign({}, prev, { checked: result }); });
+          if (seq !== checkSeq.current) return;
+          setWriting(prev => prev.chapter === writing.chapter && prev.draft === body ? { ...prev, checked: result, revision: Number.isInteger(revision) ? revision : data?.revision } : prev);
         } catch (error) {
+          if (seq !== checkSeq.current) return;
           setNotice({ tone: c.error, text: '检查失败：' + String((error && error.message) || error) });
         } finally {
           setBusy('');
         }
-      }, [face.checkDraft, writing.draft, writing.chapter, project]);
+      }, [face.checkDraft, writing.draft, writing.chapter, project, data?.revision]);
 
       // ── 头部 ────────────────────────────────────────────────────────────────
       const analysisDone = book && book.analysis ? book.analysis.filter(function (s) { return s.done; }).length : 0;
       const analysisTotal = book && book.analysis ? book.analysis.length : 0;
 
       function canLeave() {
-        if (!writing.draft.trim() && !missionDraft && !deltaFormOpen && (premiseDraft === null || premiseDraft === deltaData.premise)) return true;
+        if (!Array.from(draftCache.current.values()).some(text => text.trim()) && !Object.keys(missionEdits).length && !deltaFormOpen && (premiseDraft === null || premiseDraft === deltaData.premise)) return true;
         return window.confirm('切换项目会丢弃未保存的草稿。确定继续吗？');
       }
       async function selectProject(next) {
@@ -2010,56 +2180,250 @@ window.__ModuleLoader__.load({
         }));
       }
 
+      // 资料核对只读原著，写入前再次核对项目版本和本章摘要。
+      const cast = data?.studioCast || (book?.characters || []).filter(p => p.status === 'confirmed');
+      const [omit, setOmit] = React.useState({});
+      const [quick, setQuick] = React.useState(null);
+      const [lineage, setLineage] = React.useState({ rows: [] });
+      const [actor, setActor] = React.useState('');
+      const [secretText, setSecretText] = React.useState('');
+      const [manualName, setManualName] = React.useState('');
+
+      const callStudio = (action, payload) => face.studio({
+        revision: data.revision, ...payload, project, sourceId: data.sourceId, activeBranch: data.activeBranch || null, action,
+      });
+      const studioIssue = error => setNotice({ tone: c.error, text: error?.message || String(error) });
+      const returnSheet = () => { ++studioSeq.current; setSheet(sheet?.parent || null); setNotice(null); };
+      const goSheet = (kind, props = {}) => {
+        setNotice(null);
+        setSheet({ kind, parent: sheet, ...props });
+      };
+      const studioLabel = (name, value, onChange, extra = {}) => h('label', { className: 'fic-formlabel' }, name,
+        h('input', { type: 'text', value, onChange: e => onChange(e.target.value), ...extra }));
+      const studioButton = (label, onClick, main = false, disabled = false) =>
+        h('button', { type: 'button', className: 'fic-btn' + (main ? ' primary' : ''), onClick, disabled: !!busy || disabled }, label);
+      const studioRow = (icon, label, hint, onClick) => h('button', {
+        type: 'button', className: 'fic-route', onClick, disabled: !!busy,
+      }, h(Icon, { name: icon, size: 16 }), h('span', null, h('b', null, label), h('small', null, hint)), h(Icon, { name: 'chevron', size: 15 }));
+      const studioWrap = (title, ...nodes) => h(Sheet, { key: sheet.kind, label: title, onClose: returnSheet,
+        title: h('div', { className: 'fic-studio-title' }, sheet.parent ? h('button', {
+          type: 'button', className: 'fic-link', onClick: returnSheet,
+        }, '返回') : null, h('b', null, title)),
+      }, h('div', { className: 'fic-studio' }, ...nodes));
+      function clearReader() {
+        ++studioSeq.current; ++chapterSeq.current; setRestoreSource(null); setChapterView(null);
+      }
+      const jump = (ev) => {
+        ++studioSeq.current;
+        setRestoreSource({ tab, sub, sheet, y: panelBox.current?.querySelector('.fic-sheet-body')?.scrollTop || 0 });
+        openChapter(ev.chapter, ev);
+      };
+      const fromSource = () => {
+        ++chapterSeq.current;
+        setChapterView(null);
+        if (restoreSource) {
+          setTab(restoreSource.tab); setSub(restoreSource.sub); setSheet(restoreSource.sheet);
+          const y = restoreSource.y;
+          requestAnimationFrame(() => { const box = panelBox.current?.querySelector('.fic-sheet-body'); if (box) box.scrollTop = y; });
+          setRestoreSource(null);
+        }
+      };
+      React.useEffect(() => {
+        let live = true;
+        setLineage({ rows: [] });
+        if (activeChapter && cast.length && face.studio && data?.sourceId) {
+          callStudio('timeline', { chapter: activeChapter, future: sheet?.kind === 'knowledge' && !!sheet.future })
+            .then(result => { if (live) setLineage(result); })
+            .catch(error => { if (live) studioIssue(error); });
+        }
+        return () => { live = false; };
+      }, [activeChapter, data?.revision, data?.sourceId, sheet?.kind, sheet?.future, project]);
+      async function collect(id, kind = 'organize', revision = data.revision) {
+        if (busy) return;
+        const seq = ++studioSeq.current;
+        setBusy('核对原著');
+        try {
+          const sample = await callStudio('candidates', { chapter: id, revision });
+          if (seq !== studioSeq.current) return;
+          setQuick({ ...sample, chapter: id, revision, rows: sample.rows.map(r => ({
+            ...r, aliases: '', suggested: r.aliases, selected: false, merge: '',
+          })) });
+          setActor(cast[0]?.id || ''); setSecretText(''); setManualName('');
+          setSheet({ kind, parent: sheet?.kind === kind ? sheet.parent : sheet });
+        } catch (error) { studioIssue(error); }
+        finally { setBusy(''); }
+      }
+      async function writeStudio(action, payload, message, next = null) {
+        if (busy) return;
+        setBusy('正在保存'); setNotice(null);
+        try {
+          await callStudio(action, { ...payload, confirm: true });
+          ++checkSeq.current; ++contractSeq.current;
+          setWriting(prev => ({ ...prev, checked: null, tags: null, markdown: '', phase: 'idle' }));
+          if (action === 'apply') {
+            setDeltaFormOpen(false); setDeltaDraft({ kind: 'relationship', title: '', statement: '', subjects: '', fromChapter: '' });
+            setPromoteDraft(null); setTab('delta');
+          }
+          setSheet(next);
+          await refresh();
+          setNotice({ tone: c.success, text: message });
+        } catch (error) { studioIssue(error); }
+        finally { setBusy(''); }
+      }
+      function organizer(secret) {
+        const updateRow = (index, patch) => setQuick(prev => ({ ...prev,
+          rows: prev.rows.map((row, i) => i === index ? { ...row, ...patch } : row) }));
+        const selected = quick.rows.filter(row => row.selected);
+        const changed = data.revision !== quick.revision;
+        const params = { chapter: quick.chapter, digest: quick.digest, revision: quick.revision };
+        return studioWrap(secret ? '记录知情时间' : '整理原著人物',
+          h('p', null, secret ? '请选择角色第一次明确得知线索的章节。引文须与这一章的原文一致。' : '仅在本机查找候选。勾选前核对原句，也可把称呼合并到已有角色。'),
+          h('select', { 'aria-label': '整理章节', value: quick.chapter, disabled: !!busy, onChange: e => collect(e.target.value, sheet.kind) },
+            chapters.map(ch => h('option', { key: ch.id, value: ch.id }, ch.id + ' · ' + ch.title))),
+          studioButton(changed ? '版本已变，重新读取' : '重新读取原文', async () => {
+            const seq = ++studioSeq.current;
+            const revision = await refresh(true);
+            if (seq === studioSeq.current && Number.isInteger(revision)) await collect(quick.chapter, sheet.kind, revision);
+          }),
+          secret ? h(React.Fragment, null,
+            h('select', { 'aria-label': '知情人物', value: actor, onChange: e => setActor(e.target.value) },
+              cast.map(p => h('option', { key: p.id, value: p.id }, p.name))),
+            studioLabel('原文线索', secretText, setSecretText, { placeholder: '原文中可查的短语，2 至 40 字', maxLength: 40 }),
+            studioButton('查阅本章原文', () => jump({ chapter: quick.chapter, quote: secretText })),
+            studioButton('确认知情时间', () => writeStudio('secret', { ...params, who: actor, what: secretText },
+              '已记录，原著未改动', { kind: 'knowledge', future: false }), true, changed || !actor || !secretText.trim()))
+          : h(React.Fragment, null,
+            quick.rows.length ? quick.rows.map((r, i) => h('div', { key: i, className: 'fic-review-person' },
+              h('label', { className: 'fic-checkrow' }, h('input', { type: 'checkbox', checked: r.selected,
+                onChange: e => updateRow(i, { selected: e.target.checked }) }), r.name),
+              r.evidence ? h('button', { type: 'button', className: 'fic-proof', onClick: () => jump(r.evidence) }, r.evidence.quote) : null,
+              r.selected ? h(React.Fragment, null,
+                studioLabel('原文中的姓名', r.name, name => updateRow(i, { name }), { maxLength: 24 }),
+                studioLabel('别名（可选）', r.aliases, aliases => updateRow(i, { aliases }), { placeholder: r.suggested?.join('、') || '多个别名用顿号分开' }),
+                cast.length ? h('select', { 'aria-label': '合并到已有角色', value: r.merge, onChange: e => updateRow(i, { merge: e.target.value }) },
+                  h('option', { value: '' }, '建立独立人物卡'), cast.map(p => h('option', { key: p.id, value: p.id }, '合并到 ' + p.name))) : null) : null))
+            : h('p', null, '本章没有新候选。可手动补充原文中的姓名。'),
+            studioLabel('补充姓名', manualName, setManualName, { maxLength: 24 }),
+            h('div', { className: 'fic-actions' }, studioButton('查原文', () => jump({ chapter: quick.chapter, quote: manualName })),
+              studioButton('加入候选', async () => {
+                try {
+                  const body = await face.chapter(quick.chapter, project);
+                  const name = manualName.trim();
+                  if (!name || !body.text.includes(name)) throw Error('原文里没有这个姓名。');
+                  const offset = Math.max(0, body.text.indexOf(name) - 12);
+                  setQuick(prev => prev === quick ? { ...prev, rows: [...prev.rows, { name, selected: true, aliases: '', merge: '',
+                    evidence: { chapter: quick.chapter, offset, quote: body.text.slice(offset, offset + name.length + 30) } }] } : prev);
+                  setManualName('');
+                } catch (error) { studioIssue(error); }
+              }, false, !manualName.trim())),
+            studioButton('确认所选人物（' + selected.length + '）', () => writeStudio('people', { ...params, rows: selected },
+              '所选人物已写入本书资料库'), true, changed || !selected.length),
+          ));
+      }
+      async function previewDelta(change) {
+        const seq = ++studioSeq.current;
+        setBusy('分析影响');
+        try {
+          const preview = await callStudio('preview', { change });
+          if (seq === studioSeq.current) goSheet('impact', { preview, change, revision: data.revision });
+        } catch (error) { studioIssue(error); }
+        finally { setBusy(''); }
+      }
+      function knowledgeSheet() {
+        const options = ['全部人物', ...cast.map(p => p.name)];
+        const shown = lineage.rows.filter(r => !sheet.filter || r.person === sheet.filter);
+        return studioWrap('人物知情时间线',
+          h('p', null, chapterTitle(activeChapter) + ' · 按当前章判断。资料不足时保留未知。'),
+          h('select', { 'aria-label': '筛选人物', value: sheet.filter || '', onChange: e => setSheet({ ...sheet, filter: e.target.value }) },
+            options.map((p, i) => h('option', { key: i, value: i ? p : '' }, p))),
+          h('label', { className: 'fic-checkrow' }, h('input', { type: 'checkbox', checked: !!sheet.future,
+            onChange: e => setSheet({ ...sheet, future: e.target.checked }) }), '展开后文证据（含剧透）'),
+          shown.length ? shown.map(r => h('div', { key: r.who + r.secret, className: 'fic-review-person' },
+            h('b', null, r.person + ' · ' + ({ known: '已知情', unknown: '资料不足', later: '尚未得知' })[r.state]),
+            h('p', null, r.what, r.from ? ' · ' + r.from + ' 起' : '', r.override ? ' · 本作改写' : ''),
+            r.original && r.override ? h('small', null, '原著从 ' + r.original + ' 起') : null,
+            r.evidence.map((e, i) => h('button', { type: 'button', className: 'fic-proof', key: i, onClick: () => jump(e) }, e.chapter + '　' + e.quote)),
+            sheet.future && r.state !== 'known' ? studioButton('本章提前知情', () => previewDelta({
+              kind: 'knowledge', title: r.person + '提前知情', fromChapter: activeChapter,
+              statement: r.person + '从本章起已得知「' + r.what + '」。', subjects: [r.person], knowledge: { who: r.who, secret: r.secret },
+            })) : null)) : h('p', null, '还没有已确认的知情关系。'),
+          cast.length ? studioButton('记录知情时间', () => collect(activeChapter, 'secret'), true)
+            : studioButton('先整理人物', () => collect(activeChapter), true));
+      }
+      async function reviewImpact(row) {
+        const seq = ++studioSeq.current;
+        setBusy('复核后文');
+        try {
+          const preview = await callStudio('review', { id: row.id });
+          if (seq === studioSeq.current) goSheet('impact', { review: true, preview, change: preview.change, revision: data.revision });
+        } catch (error) { studioIssue(error); }
+        finally { setBusy(''); }
+      }
+      function impactSheet() {
+        const { change, preview } = sheet;
+        const { impact } = preview;
+        return studioWrap(sheet.review ? '复核改写影响' : '改写影响预览',
+          h('b', null, change.title), h('p', null, change.statement),
+          h('div', { className: 'fic-callout' }, '《' + (data.title || project) + '》 · ' + (data.activeBranch || '主线') + ' · 修订 ' + sheet.revision,
+            h('p', null, (change.fromChapter ? '从 ' + change.fromChapter + ' 起' : '全书生效') + '。写入本项目共享设定，不修改原著与正文。可在「本作」撤销。')),
+          h('b', null, '建议复核 ' + impact.count + ' 章' + (impact.count > 60 ? '（前 60 章）' : '')),
+          h('p', null, '按人物、原句、任务卡与知情时点匹配，提及不代表矛盾。'),
+          impact.characters.length ? h('small', null, '关联人物　' + impact.characters.join('、')) : null,
+          !change.knowledge && (impact.secrets.length || impact.count) ? h('label', { className: 'fic-checkrow' },
+            h('input', { type: 'checkbox', checked: !!sheet.future, onChange: e => setSheet({ ...sheet, future: e.target.checked }) }), '展开后文原句与线索（含剧透）') : null,
+          (change.knowledge || sheet.future) && impact.secrets.length ? h('small', null, '关联线索　' + impact.secrets.join('、')) : null,
+          impact.rows.map(r => h('div', { key: r.chapter, className: 'fic-review-person' },
+            h('b', null, r.chapter + ' · ' + r.title), h('small', null, r.reasons.join('、')),
+            r.evidence && (change.knowledge || sheet.future || r.chapter === change.fromChapter) ? h('button', { type: 'button', className: 'fic-proof', onClick: () => jump(r.evidence) }, r.evidence.quote) : null)),
+          sheet.review ? studioButton('返回列表', returnSheet) :
+          h('div', { className: 'fic-actions' }, studioButton('取消', returnSheet),
+            studioButton('确认改写', () => writeStudio('apply', { change, digest: preview.digest }, '已应用到本作，可在本作页撤销'), true, data.revision !== sheet.revision)));
+      }
+      function toolsSheet() {
+        return studioWrap('会话工具',
+          h('b', null, enabled ? '本会话的 AI 可使用同人工具' : '本会话的 AI 未启用同人工具'),
+          h('p', null, status.controlled ? '当前由故事总控管理，请使用 /cue 查看总控状态。' : '独立模式。开关会记住为下次启动的偏好。打开或收起侧栏不改变开关。'),
+          status.controlled ? null : studioButton(enabled ? '关闭同人工具' : '启用同人工具', async () => {
+            const ok = await run('切换工具', () => enabled ? face.disable() : face.enable());
+            if (ok) { setSheet(null); setNotice(null); }
+          }, true));
+      }
+      function chapterBar() {
+        if (!scenes.length) return null;
+        return h('select', { className: 'fic-current', 'aria-label': '切换章节', value: activeChapter, disabled: !!busy,
+          onChange: e => { clearReader(); setNotice(null); switchWritingChapter(e.target.value); } },
+          scenes.map(ch => h('option', { key: ch.id, value: ch.id }, ch.id + '　' + (ch.title || ''))));
+      }
+
+
       const header = h(
         'div',
         { className: 'fic-head' },
         h(
           'div',
           { className: 'fic-head-row' },
-          h('span', { className: 'fic-mark' }, h(Icon, { name: 'settings', size: 15 })),
           h('span', { className: 'fic-title' }, TITLE),
-          h('span', { className: 'fic-ver', title: '项目版本：任意一次写操作 +1' }, 'v' + (typeof (data && data.revision) === 'number' ? data.revision : '–')),
           h('span', { style: { flex: 1 } }),
-          reviewCount
-            ? h('button', {
-              type: 'button',
-              className: 'fic-pill count',
-              title: '待确认 ' + pending.length + ' · 设定矛盾 ' + contradictions.length,
-              onClick: function () { setSheet({ kind: 'review', tab: pending.length ? 'pending' : 'contradictions' }); },
-            }, '● 待办 ' + reviewCount)
-            : h('button', {
-              type: 'button',
-              className: 'fic-pill',
-              title: '审阅队列（空）',
-              onClick: function () { setSheet({ kind: 'review', tab: 'pending' }); },
-            }, '待办 0'),
+          data ? h('button', { type: 'button', className: 'fic-switch' + (enabled ? ' active' : ''),
+            onClick: () => goSheet('tools'), title: '会话工具状态' },
+            h('span', null), (status.controlled ? '总控' : '工具') + (enabled ? '已开' : '已关')) : null,
           iconButton({ icon: 'refresh', title: refreshing ? '刷新中…' : '刷新', onClick: manualRefresh, loading: refreshing, disabled: refreshing || !!busy }),
+          face.hide ? iconButton({ icon: 'close', title: '收起同人工作室', onClick: face.hide }) : null,
         ),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, minWidth: 0, flexWrap: 'wrap' } },
-          projectSelect(),
-          project ? button({ small: true, disabled: !!busy, onClick: () => selectProject(''), children: '退出项目' }) : null,
-          button({ small: true, variant: 'primary', disabled: !!busy, onClick: function () {
+        h('div', { className: 'fic-books' }, projectSelect(),
+          project ? h('button', { type: 'button', className: 'fic-pill', disabled: !!busy, onClick: () => goSheet('library') }, '书库') : null,
+          button({ small: true, variant: project ? 'ghost' : 'primary', disabled: !!busy, onClick: () => {
             if (importOpen) importInput.current?.focus();
             else { setNotice(null); setSheet(null); setImportOpen(true); }
-          }, children: '导入原著' }),
-        ),
-        h('div', { role: 'status', style: { fontSize: 11, marginTop: 4, color: feedback.includes('失败') ? c.error : c.sub, overflowWrap: 'anywhere' } },
+          }, children: '导入原著' })),
+        !importOpen && book ? chapterBar() : null,
+        h('div', { role: 'status', className: 'fic-feedback', style: { color: feedback.includes('失败') ? c.error : c.sub } },
           refreshing ? '正在刷新…' : feedback),
-        h('div', { style: { color: c.faint, fontSize: 11, display: 'flex', alignItems: 'center', gap: 5 } },
-          book && book.stats ? h('span', { style: { whiteSpace: 'nowrap' } }, book.stats.chapters + ' 章 · ' + book.stats.chars + ' 字') : null,
-          writing.chapter ? h('span', { style: { color: c.border2 } }, '·') : null,
-          writing.chapter ? h('span', { style: { whiteSpace: 'nowrap' } }, '当前 ' + writing.chapter) : null,
-        ),
       );
 
-      // ── 一级 tab（v0.2.0：总览不再是入口，改成常驻「下一步」条）───────────────
       const TAB_ITEMS = [
-        { key: 'canon', label: '原著', count: book ? book.characters.length : 0 },
-        { key: 'comic', label: '漫画', count: null },
-        { key: 'hongguo', label: '红果', count: null },
-        { key: 'delta', label: '本作', count: deltaData.items.length },
-        { key: 'plot', label: '剧情', count: book ? book.timeline.length : 0 },
-        { key: 'write', label: '写作', count: null },
+        { key: 'write', label: '本章' }, { key: 'canon', label: '原著' },
+        { key: 'delta', label: '本作' }, { key: 'plot', label: '剧情' },
       ];
       const tabBar = h(
         'div',
@@ -2074,18 +2438,25 @@ window.__ModuleLoader__.load({
               role: 'tab',
               'aria-selected': active ? 'true' : 'false',
               className: 'fic-tab',
+              onKeyDown: function (event) {
+                const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+                if (!keys.includes(event.key)) return;
+                const buttons = event.currentTarget.parentElement.querySelectorAll('[role=tab]');
+                const index = TAB_ITEMS.indexOf(item);
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length;
+                event.preventDefault(); buttons[next].focus(); buttons[next].click();
+              },
               disabled: !!busy,
-              onClick: function () { setImportOpen(false); setTab(item.key); },
+              onClick: function () {
+                clearReader(); setImportOpen(false); setNotice(null); setTab(item.key);
+                if (item.key === 'canon' && tab === 'canon' && (sub === 'comic' || sub === 'hongguo')) setSub('characters');
+              },
             },
             item.label,
-            item.key === 'write'
-              ? h('span', { className: 'n' }, writing.chapter || 'ch—')
-              : item.count !== null ? h('span', { className: 'n' }, String(item.count || 0)) : null,
           );
         }),
       );
 
-      // ── 原著内的分段（横向 chips，替代原来的左侧竖排六项）────────────────────
       const SETTING_ITEMS = [
         { key: 'characters', label: '人物', count: book ? book.characters.length : 0 },
         { key: 'factions', label: '势力', count: book ? book.factions.length : 0 },
@@ -2113,9 +2484,9 @@ window.__ModuleLoader__.load({
               {
                 key: item.key,
                 type: 'button',
-                className: 'fic-chip',
+                className: 'fic-chip', title: item.label + ' · ' + item.count,
                 'aria-pressed': active ? 'true' : 'false',
-                onClick: function () { setSub(item.key); },
+                onClick: function () { clearReader(); setSub(item.key); },
               },
               item.label,
               h('span', { className: 'n' }, String(item.count || 0)),
@@ -2125,62 +2496,20 @@ window.__ModuleLoader__.load({
         );
       }
 
-      // ── 下一步：面板任何时刻只说一条「现在该做什么」──────────────────────────
-      function nextStrip() {
-        if (!book || importOpen) return null;
-        const missions = (data && data.missions) || {};
-        const chapterId = writing.chapter || (chapters[0] && chapters[0].id) || '';
-        const mission = chapterId ? missions[chapterId] : null;
-        const hasContract = Boolean(writing.tags || writing.markdown);
-        let title = '';
-        let why = '';
-        let label = '';
-        let action = null;
-        if (contradictions.length) {
-          title = contradictions.length + ' 条设定矛盾挡着契约';
-          why = '裁决前不会写进契约；先定下来写哪一版。';
-          label = '去裁决';
-          action = function () { setSheet({ kind: 'review', tab: 'contradictions' }); };
-        } else if (pending.length) {
-          title = pending.length + ' 条待确认，还没进契约';
-          why = '确认后才会写进这一章的契约。';
-          label = '去确认';
-          action = function () { setSheet({ kind: 'review', tab: 'pending' }); };
-        } else if (!mission) {
-          title = (chapterId || '这一章') + ' 还没想好要写什么';
-          why = '写之前 5 分钟：一句话目标 + 3 个节拍就够。';
-          label = '写任务卡';
-          action = function () { setTab('write'); setMissionDraft({ chapter: chapterId, open: true, goal: '', arc: '', beats: '', openQuestions: '' }); };
-        } else if (!hasContract) {
-          title = chapterId + ' 的任务卡有了，契约还没生成';
-          why = '契约是这一章必须遵守的硬约束（' + ((mission.beats || []).length) + ' 个节拍、' + ((mission.openQuestions || []).length) + ' 项开放）。';
-          label = '生成契约';
-          action = function () { setTab('write'); openWriting(chapterId); };
-        } else {
-          title = chapterId + ' 可以开写：契约已生成';
-          why = (mission.beats || []).length
-            ? '任务卡有 ' + mission.beats.length + ' 个节拍，写之前把起稿指令发给模型。'
-            : '写之前把起稿指令发给模型；写回来再贴进「检查」。';
-          label = '写作准备';
-          action = function () { setTab('write'); openWriting(chapterId); };
-        }
-        return h('div', { className: 'fic-next' },
-          h('span', { className: 'fic-next-kicker' }, 'next'),
-          h('div', { className: 'fic-next-body' },
-            h('div', { className: 'fic-next-title' }, h('b', null, title)),
-            why ? h('span', { className: 'fic-next-why' }, why) : null,
-          ),
-          action ? h('button', { type: 'button', className: 'fic-btn primary', onClick: action }, label) : null,
-        );
+      function chapterFooter() {
+        if (!activeChapter || tab !== 'write' || importOpen) return null;
+        return h('div', { className: 'fic-bottom' },
+          h('div', { className: 'fic-actions' },
+            h('button', { type: 'button', className: 'fic-btn', disabled: !!busy || !cast.length,
+              onClick: () => openWriting(activeChapter, 'check') }, h(Icon, { name: 'check', size: 15 }), '查草稿'),
+            h('button', { type: 'button', className: 'fic-btn primary', disabled: !!busy || !cast.length,
+              onClick: () => openWriting(activeChapter, 'prompt') }, h(Icon, { name: 'pen', size: 15 }), '预览起稿指令')),
+          h('small', null, cast.length ? '原著只读，复制后由你发送' : '先确认本书人物，再检查草稿或起稿'));
       }
-
-      // ── 写作：章选择 + 章节任务卡 + 契约 + 上一次检查 ──────────────────────────
       function writeView() {
         const missions = (data && data.missions) || {};
-        const defaultChapter = (data && data.currentChapter)
-          || (chapters.filter(function (ch) { return Number(ch.ordinal) > 0; })[0] || chapters[0] || {}).id
-          || '';
-        const chapterId = writing.chapter || defaultChapter;
+        const chapterId = activeChapter;
+        if (!chapterId) return emptyState('还没有可写的正文章节', '序言只供查阅。请检查原著分章。');
         const mission = chapterId ? missions[chapterId] : null;
         const draft = missionDraft && missionDraft.chapter === chapterId ? missionDraft : null;
         const checked = writing.checked;
@@ -2190,27 +2519,19 @@ window.__ModuleLoader__.load({
           const value = missionDraft || {};
           await run('保存任务卡', async function () {
             const payload = {
-              goal: value.goal || undefined,
-              arc: value.arc || undefined,
-              beats: value.beats ? String(value.beats).split(/[|\n]/).map(function (s) { return s.trim(); }).filter(Boolean) : undefined,
-              openQuestions: value.openQuestions ? String(value.openQuestions).split(/[|\n]/).map(function (s) { return s.trim(); }).filter(Boolean) : undefined,
+              goal: value.goal || ' ',
+              arc: value.arc || ' ',
+              beats: String(value.beats || '').split(/\n/).map(s => s.trim()).filter(Boolean),
+              openQuestions: String(value.openQuestions || '').split(/\n/).map(s => s.trim()).filter(Boolean),
             };
+            if (payload.beats.length > 7 || payload.openQuestions.length > 10) throw new Error('请保留至多 7 条节拍、10 条开放问题。');
             await face.planSet(chapterId, payload, project || undefined);
+            ++contractSeq.current;
+            setWriting(prev => ({ ...prev, phase: 'idle', tags: null, markdown: '', checked: null }));
             setMissionDraft(null);
             // 刷新由外层 run() 统一做一次；这里再 refresh() 会重复两次读。v0.2.3 去掉。
           });
         };
-
-        const chapterRow = h('div', { className: 'fic-card flat', style: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px' } },
-          h('span', { style: { fontSize: 11.5, color: c.faint } }, '章节'),
-          h('select', {
-            value: chapterId,
-            onChange: function (event) { switchWritingChapter(event.target.value); },
-            style: { appearance: 'none', border: '1px solid ' + c.border2, borderRadius: 8, background: c.layer, color: c.text, fontSize: 11.5, fontFamily: 'inherit', padding: '4px 6px', maxWidth: 210, cursor: 'pointer' },
-          }, chapters.map(function (ch) { return h('option', { key: ch.id, value: ch.id, selected: ch.id === chapterId }, ch.id + (ch.title ? ' · ' + ch.title : '')); })),
-          h('span', { style: { marginLeft: 'auto', fontFamily: 'Cascadia Mono,Consolas,monospace', fontSize: 10, color: c.faint } },
-            (chapters.filter(function (ch) { return ch.id === chapterId; })[0] || {}).chars ? ((chapters.filter(function (ch) { return ch.id === chapterId; })[0].chars) + ' 字原著') : ''),
-        );
 
         const missionCard = draft
           ? h('div', { className: 'fic-mission' },
@@ -2226,7 +2547,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'k' }, '本章要干'),
                 h('div', { style: { flex: 1 } },
                   h('textarea', {
-                    value: draft.goal || '', rows: 2, placeholder: '一句话：这一章要让什么发生？',
+                    ref: goalBox, value: draft.goal || '', rows: 2, placeholder: '一句话：这一章要让什么发生？',
                     onChange: function (event) { setMissionDraft(Object.assign({}, draft, { goal: event.target.value })); },
                     style: { width: '100%', resize: 'vertical', fontSize: 12, fontFamily: 'inherit', lineHeight: 1.6, padding: 6, borderRadius: 7, border: '1px solid ' + c.border2, background: c.layer, color: c.text, boxSizing: 'border-box' },
                   })),
@@ -2260,76 +2581,45 @@ window.__ModuleLoader__.load({
               ),
             ),
           )
-          : mission
-            ? h('div', { className: 'fic-mission' },
-              h('div', { className: 'fic-mission-head' },
-                h('span', { className: 't' }, mission.title || '这一章的任务卡'),
-                h('span', { className: 'fic-tag brand' }, chapterId),
-                h('span', { style: { flex: 1 } }),
-                (mission.beats || []).length ? h('span', { className: 'n', style: { fontFamily: 'Cascadia Mono,Consolas,monospace', fontSize: 10, color: c.faint } }, mission.beats.length + ' beats') : null,
-                h('button', {
-                  type: 'button', className: 'fic-link',
-                  onClick: function () {
-                    setMissionDraft({
-                      chapter: chapterId, open: true,
-                      goal: mission.goal || '', arc: mission.arc || '',
-                      beats: (mission.beats || []).join('\n'),
-                      openQuestions: (mission.openQuestions || []).join('\n'),
-                    });
-                  },
-                }, '编辑'),
-              ),
-              h('div', { className: 'fic-mission-body' },
-                mission.goal ? h('div', { className: 'fic-field' }, h('span', { className: 'k' }, '本章要干'), h('span', { className: 'v' }, mission.goal)) : null,
-                mission.arc ? h('div', { className: 'fic-field' }, h('span', { className: 'k' }, '情绪曲线'), h('span', { className: 'v' }, mission.arc)) : null,
-                (mission.anchors || []).length ? h('div', { className: 'fic-field' }, h('span', { className: 'k' }, '原著锚点'), h('span', { className: 'v' }, mission.anchors.join('；'))) : null,
-                mission.readerExpectation ? h('div', { className: 'fic-field' }, h('span', { className: 'k' }, '读者期待'), h('span', { className: 'v' }, mission.readerExpectation)) : null,
-                (mission.beats || []).length
-                  ? h('div', { className: 'fic-field' },
-                    h('span', { className: 'k' }, 'beats'),
-                    h('span', { className: 'v', style: { paddingLeft: 0 } },
-                      h('ol', { className: 'fic-beats' }, mission.beats.map(function (beat, i) { return h('li', { key: 'b' + i }, beat); }))))
-                  : null,
-                (mission.avoid || []).length ? h('div', { className: 'fic-field' }, h('span', { className: 'k' }, '避开'), h('span', { className: 'v muted' }, mission.avoid.join('；'))) : null,
-                (mission.openQuestions || []).length
-                  ? h('div', { className: 'fic-field', style: { background: 'color-mix(in srgb, ' + c.warn + ' 10%, transparent)', margin: '0 -12px', padding: '6px 12px' } },
-                    h('span', { className: 'k', style: { color: c.warn } }, '开放问题'),
-                    h('span', { className: 'v' }, mission.openQuestions.join('；') + '（会进契约的「不确定」段）'))
-                  : null,
-              ),
-            )
-            : h('div', { className: 'fic-card' },
-              emptyState('这一章还没有任务卡', '三行也算一张：一句话目标 + 情绪曲线 + 3 个节拍。它不是契约，删了也不影响编译。',
-                button({ small: true, variant: 'primary', icon: 'pen', onClick: function () { setMissionDraft({ chapter: chapterId, open: true, goal: '', arc: '', beats: '', openQuestions: '' }); }, children: '写任务卡' })));
-
-        const contractCard = (writing.tags || writing.markdown)
-          ? h('div', { className: 'fic-acc' },
-            h('div', { className: 'fic-acc-head', onClick: function () { openWriting(chapterId); } },
-              h('span', { className: 't' }, '这一章的契约'),
-              writing.tags && writing.tags['本作'] ? h('span', { className: 'fic-tag brand' }, '优先于原著') : null,
-              h('span', { className: 'n' }, ((writing.markdown || '').length || (writing.tags ? Object.keys(writing.tags).length + ' 段' : '')) + ''),
-              h('span', { style: { color: c.faint, fontSize: 11 } }, '打开 ›')),
-          )
-          : h('div', { className: 'fic-card' },
-            emptyState('还没生成这一章的契约', '契约 = 视角 / 在场 / 称呼 / 知情 / 世界规则 / 时间线 / 禁忌 / 不确定 / 锚点。',
-              button({ small: true, variant: 'primary', icon: 'settings', onClick: function () { openWriting(chapterId); }, children: '生成契约' })));
-
-        const checkSummary = summary
-          ? h('div', { className: 'fic-card' },
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
-              h('span', { className: 'fic-tag ' + (summary.blockers ? 'bad' : summary.warnings ? 'warn' : 'ok') }, summary.blockers ? 'blocker ' + summary.blockers : summary.warnings ? 'warning ' + summary.warnings : '通过'),
-              h('span', { style: { fontSize: 11, color: c.faint } }, 'blocker ' + summary.blockers + ' · warning ' + summary.warnings + ' · info ' + summary.infos + (summary.waived ? ' · 放过 ' + summary.waived : '')),
-              h('button', { type: 'button', className: 'fic-link', style: { marginLeft: 'auto' }, onClick: function () { openWriting(chapterId); } }, '看详情 ›'),
-            ))
-          : h('div', { className: 'fic-card' },
-            emptyState('还没检查这一章的草稿', '贴一段正文进来，只报「在哪、凭什么、跟哪条设定冲突」；不评分、不改稿。',
-              button({ small: true, icon: 'check', onClick: function () { openWriting(chapterId); }, children: '检查这一章' })));
-
-        return h('div', { style: { padding: '10px 14px 14px', overflowY: 'auto', flex: 1, minHeight: 0 } },
-          chapterRow,
-          h('div', { className: 'fic-sect' }, missionCard),
-          h('div', { className: 'fic-sect' }, contractCard),
-          checkSummary ? h('div', { className: 'fic-sect' }, h('div', { className: 'fic-sect-head' }, h('span', { className: 'fic-sect-title' }, '写完之后')), checkSummary) : null,
+          : h('div', { className: 'fic-goal' },
+              h('div', { className: 'fic-between' }, h('span', null, '本章目标'),
+                h('button', { type: 'button', className: 'fic-link', onClick: () => {
+                  if (!mission) return beginMission(chapterId);
+                  setMissionDraft({ chapter: chapterId, goal: mission.goal || '', arc: mission.arc || '',
+                    beats: (mission.beats || []).join('\n'), openQuestions: (mission.openQuestions || []).join('\n') });
+                  requestAnimationFrame(() => goalBox.current?.focus());
+                } }, h(Icon, { name: 'pen', size: 14 }), mission ? '编辑' : '写任务卡')),
+              h('b', null, mission?.goal || mission?.title || '这一章，你想改变什么？'),
+              mission ? h('small', null, [mission.pov, mission.placeTime, mission.arc].filter(Boolean).join(' · ') || chapterTitle(chapterId)) :
+                h('small', null, '先记下一句话目标，起稿时可以直接带入。'),
+              mission && (mission.beats?.length || mission.openQuestions?.length || mission.readerExpectation || mission.anchors?.length || mission.avoid?.length)
+                ? h('details', null, h('summary', null, '节拍与开放问题'),
+                    (mission.beats || []).map((v, i) => h('div', { key: i }, (i + 1) + '. ' + v)),
+                    (mission.openQuestions || []).map((v, i) => h('div', { key: 'q' + i }, '待定 · ' + v)),
+                    [mission.readerExpectation, ...(mission.anchors || []), ...(mission.avoid || [])].filter(Boolean).map((x, i) => h('small', { key: i }, x))) : null);
+        const later = lineage.rows.filter(r => r.state === 'later');
+        return h('div', { className: 'fic-home' },
+          missionCard,
+          !cast.length ? h('section', { className: 'fic-callout' },
+            h('b', null, '原著已分章，先确认人物'), h('p', null, '核对人名和原句后，就能生成本章约束。原著保持只读。'),
+            studioButton('整理本章人物', () => collect(chapterId), true)) : null,
+          reviewCount ? h('section', { className: 'fic-callout warning' }, h('b', null, '待核对 ' + reviewCount + ' 项'),
+            h('p', null, pending.length + ' 条提案 · ' + contradictions.length + ' 条设定矛盾'),
+            studioButton('查看待办', () => goSheet('review', { tab: pending.length ? 'pending' : 'contradictions' }))) : null,
+          summary ? h('section', { className: 'fic-callout' + (summary.blockers || summary.warnings ? ' warning' : '') },
+            h('b', null, summary.blockers || summary.warnings ? '这段草稿需要核对' : '这段草稿已检查'),
+            h('p', null, '阻断 ' + summary.blockers + ' · 提醒 ' + summary.warnings + ' · 已忽略 ' + (summary.waived || 0)),
+            studioButton('看详情', () => openWriting(chapterId, 'check'))) :
+          later.length ? h('section', { className: 'fic-callout warning' }, h('b', null, '留意这章的知情时间'),
+            h('p', null, later[0].person + '还有尚未得知的线索。写作时请留意角色视角。'),
+            studioButton('看原著依据', () => goSheet('knowledge'))) : null,
+          h('div', { className: 'fic-between' }, h('b', null, '写作资料'), h('small', null, '本章范围')),
+          deltaData.items.filter(r => r.reviewChapters?.includes(chapterId)).map(row =>
+            h('div', { key: row.id }, studioRow('plot', '复核本章改写', row.title, () => reviewImpact(row)))),
+          studioRow('user', '人物知情', cast.length ? '谁能说什么，从哪一章开始' : '先整理人物，再登记知情时点', () => goSheet('knowledge')),
+          studioRow('plot', '原著锚点', chapterTitle(chapterId) + ' · 只读', () => jump({ chapter: chapterId })),
+          studioRow('flag', '场景约束', cast.length ? '视角、称呼、知情与本作改动' : '先确认人物并核对原文', () => cast.length ? openWriting(chapterId) : collect(chapterId)),
+          studioRow('bell', '待办', reviewCount ? reviewCount + ' 项等待确认' : '查看原著提案与矛盾', () => goSheet('review', { tab: pending.length ? 'pending' : 'contradictions' })),
           (data && data.beat && data.beat.available)
             ? h('div', { className: 'fic-sect' },
               h('div', { className: 'fic-sect-head' }, h('span', { className: 'fic-sect-title' }, 'beat 账本'), h('span', { className: 'fic-sect-meta' }, '只读')),
@@ -2534,7 +2824,10 @@ window.__ModuleLoader__.load({
           list.length
             ? h('div', { className: 'fic-people', style: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, marginTop: 8 } },
                 list.map(function (ch) { return characterCard(ch); }))
-            : emptyState('没有匹配的角色', '换个关键词，或把筛选切回全部。'),
+            : (book.characters.length ? emptyState('没有匹配的角色', '换个关键词，或把筛选切回全部。')
+              : emptyState('原著已分章，还没有人物卡', '导入不会自动提取人物。可先检索原文，已有的提案在待办中确认。', button({
+                small: true, onClick: () => setSub('source'), children: '打开原文检索',
+              }))),
           list.length
             ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, padding: '8px 2px', borderTop: '1px dashed ' + c.border } },
               h('span', { style: { fontSize: 11, color: c.faint } },
@@ -2612,25 +2905,7 @@ window.__ModuleLoader__.load({
             return face.savePremise(String(premiseDraft || ''), project || undefined);
           });
         };
-        const addNow = function () {
-          return run('添加本作设定', function () {
-            return face.addDelta({
-              kind: deltaDraft.kind,
-              title: deltaDraft.title,
-              statement: deltaDraft.statement,
-              subjects: deltaDraft.subjects,
-              fromChapter: deltaDraft.fromChapter,
-            }, project || undefined);
-          }).then(function (result) {
-            if (result) {
-              setDeltaDraft({ kind: 'relationship', title: '', statement: '', subjects: '', fromChapter: '' });
-              setDeltaFormOpen(false);
-            }
-          });
-        };
-        const removeNow = function (id) {
-          return run('删除本作设定', function () { return face.removeDelta(id, project || undefined); });
-        };
+        const addNow = () => previewDelta({ ...deltaDraft, fromChapter: deltaDraft.fromChapter.trim() || null });
         return h(
           'div',
           { style: { padding: '10px 11px 96px' } },
@@ -2681,11 +2956,11 @@ window.__ModuleLoader__.load({
                   style: Object.assign({}, inputStyle, { marginBottom: 6 }),
                 }),
                 h('div', { style: { display: 'flex', gap: 6 } },
-                  button({ small: true, variant: 'primary', disabled: busy === '添加本作设定', onClick: addNow, children: '添加' }),
+                  button({ small: true, variant: 'primary', disabled: busy === '添加本作设定', onClick: addNow, children: '预览影响' }),
                   button({ small: true, onClick: function () { setDeltaFormOpen(false); }, children: '取消' }),
                 ),
               )
-            : button({ small: true, icon: 'pen', onClick: function () { setDeltaFormOpen(true); }, children: '添加本作改动' }),
+            : button({ small: true, icon: 'pen', onClick: () => { setDeltaDraft(prev => ({ ...prev, fromChapter: prev.fromChapter || activeChapter })); setDeltaFormOpen(true); }, children: '添加本作改动' }),
           items.length
             ? h('div', { style: { display: 'grid', gap: 6, marginTop: 7 } },
                 items.map(function (row) {
@@ -2699,10 +2974,11 @@ window.__ModuleLoader__.load({
                     h('div', { style: { display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' } },
                       chip((kinds.find(function (k) { return k[0] === row.kind; }) || ['other', '其他'])[1], c.brand, { fontSize: 9.5 }),
                       h('span', { style: { color: c.text, fontSize: 12, fontWeight: 600, flex: 1, minWidth: 0 } }, row.title),
+                      studioButton('复核后文', () => reviewImpact(row)),
                       h('button', {
-                        type: 'button', onClick: function () { removeNow(row.id); },
+                        type: 'button', onClick: () => goSheet('undo', { row }),
                         style: { appearance: 'none', border: 'none', background: 'transparent', color: c.faint, cursor: 'pointer', fontFamily: 'inherit', fontSize: 10.5, padding: 0 },
-                      }, '删除'),
+                      }, '撤销改写'),
                     ),
                     h('div', { style: { color: c.sub, fontSize: 11, lineHeight: 1.6, marginTop: 3 } }, row.statement),
                     h('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 } },
@@ -2724,12 +3000,9 @@ window.__ModuleLoader__.load({
         const sheetTab = (sheet && sheet.tab) || 'profile';
         const edges = (book.matrix.edges || []).filter(function (e) { return e.from === ch.id || e.to === ch.id; });
         const rels = (book.relations || []).filter(function (r) { return r.from === ch.name; });
-        const knows = (book.conflicts || []).map(function (k) {
-          const known = (k.known || []).find(function (x) { return x.id === ch.id; });
-          const unknown = (k.unknown || []).indexOf(ch.name) >= 0;
-          return known ? { kind: '知道', from: known.fromChapter, title: k.title }
-            : unknown ? { kind: '不知道', from: null, title: k.title } : null;
-        }).filter(Boolean);
+        const knows = lineage.rows.filter(r => r.who === ch.id).map(r => ({
+          kind: { known: '已知情', unknown: '资料不足', later: '尚未得知' }[r.state], from: r.from, title: r.what,
+        }));
         return h(
           Sheet,
           { title: null, onClose: function () { setSheet(null); } },
@@ -2779,13 +3052,13 @@ window.__ModuleLoader__.load({
               field('身份', ch.role),
               field('一句话', ch.summary),
               field('声线', (ch.voiceSamples || []).join(' / ')),
-              (ch.evidenceCount ? null : null),
+              studioButton('人物知情时间线', () => goSheet('knowledge', { filter: ch.name })),
               h('div', { style: { height: 6 } }),
               h('div', { style: { color: c.faint, fontSize: 10.5, margin: '6px 0 4px' } }, '知情'),
               knows.length
                 ? knows.map(function (k, i) {
                     return h('div', { key: 'k' + i, style: { display: 'flex', gap: 6, alignItems: 'baseline', padding: '2px 0', fontSize: 11.5 } },
-                      chip(k.kind, k.kind === '知道' ? c.success : c.warn),
+                      chip(k.kind, k.kind === '已知情' ? c.success : c.warn),
                       h('span', { style: { color: c.sub, flex: 1, minWidth: 0 } }, k.title),
                       k.from ? h('span', { style: { color: c.faint, fontSize: 10.5 } }, k.from) : null,
                     );
@@ -2816,7 +3089,7 @@ window.__ModuleLoader__.load({
             sheetTab === 'evidence' ? h('div', null,
               ch.evidence.length
                 ? ch.evidence.map(function (ev, i) {
-                    return h('div', { key: 'ev' + i }, evidenceRow(ev, function () { openChapter(ev.chapter); }));
+                    return h('div', { key: 'ev' + i }, evidenceRow(ev, function () { jump(ev); }));
                   })
                 : h('div', { style: { color: c.faint, fontSize: 11.5 } }, '还没有证据片段。'),
             ) : null,
@@ -2881,7 +3154,7 @@ window.__ModuleLoader__.load({
             }, factionMemberAvatar(m, 24), h('span', { style: { color: c.text, fontSize: 12 } }, m.name), h('span', { style: { color: c.faint, fontSize: 10.5, marginLeft: 'auto' } }, m.role));
           }),
           sectionLabel('证据'),
-          (f.evidence || []).map(function (ev, i) { return h('div', { key: 'fe' + i }, evidenceRow(ev, function () { openChapter(ev.chapter); })); }),
+          (f.evidence || []).map(function (ev, i) { return h('div', { key: 'fe' + i }, evidenceRow(ev, function () { jump(ev); })); }),
         );
       }
 
@@ -2980,7 +3253,7 @@ window.__ModuleLoader__.load({
           sectionLabel('关系事实', h('span', { style: { color: c.faint, fontSize: 10.5 } }, relations.length + ' 条')),
           relations.length
             ? relations.map(function (r) {
-                return h(card, { key: r.id, padding: '7px 10px', style: { marginBottom: 6 }, onClick: function () { if (r.evidence && r.evidence[0]) openChapter(r.evidence[0].chapter); } },
+                return h(card, { key: r.id, padding: '7px 10px', style: { marginBottom: 6 }, onClick: function () { if (r.evidence && r.evidence[0]) jump(r.evidence[0]); } },
                   h('div', { style: { display: 'flex', gap: 6, alignItems: 'baseline' } },
                     h('span', { style: { color: c.text, fontSize: 11.5, fontWeight: 600, whiteSpace: 'nowrap' } }, r.from),
                     h('span', { style: { color: c.sub, fontSize: 11, flex: 1, minWidth: 0 } }, r.text),
@@ -3002,7 +3275,7 @@ window.__ModuleLoader__.load({
           field('禁忌', (edge.taboo || []).join('、')),
           h('div', { style: { marginTop: 6 } }, statusChip(edge.status)),
           sectionLabel('证据'),
-          (edge.evidence || []).map(function (ev, i) { return h('div', { key: 'e' + i }, evidenceRow(ev, function () { openChapter(ev.chapter); })); }),
+          (edge.evidence || []).map(function (ev, i) { return h('div', { key: 'e' + i }, evidenceRow(ev, function () { jump(ev); })); }),
         );
       }
 
@@ -3032,7 +3305,7 @@ window.__ModuleLoader__.load({
           const list = world[worldSub];
           body = list.length
             ? list.map(function (x) {
-                return h(card, { key: x.id, padding: '8px 10px', style: { marginBottom: 6 }, onClick: function () { if (x.evidence[0]) openChapter(x.evidence[0].chapter); } },
+                return h(card, { key: x.id, padding: '8px 10px', style: { marginBottom: 6 }, onClick: function () { if (x.evidence[0]) jump(x.evidence[0]); } },
                   h('div', { style: { display: 'flex', gap: 6, alignItems: 'center' } },
                     h('span', { style: { color: c.text, fontSize: 12, fontWeight: 600, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, x.name),
                     statusChip(x.status),
@@ -3059,33 +3332,16 @@ window.__ModuleLoader__.load({
       // ── 设定 · 冲突 ─────────────────────────────────────────────────────────
       function conflictView() {
         return h('div', { style: { padding: '9px 10px 96px' } },
-          h('div', { style: { color: c.faint, fontSize: 10.5, lineHeight: 1.65, marginBottom: 7 } },
-            '故事冲突（谁和谁在争什么），不是设定矛盾。v0.1 从「秘密 + 知情状态」归纳：知道的人 vs 还不知道的人。'),
-          (book.conflicts || []).length
-            ? book.conflicts.map(function (k) {
-                return h(card, { key: k.id, padding: '9px 10px', style: { marginBottom: 7 } },
-                  h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 6 } },
-                    h('div', { style: { color: c.text, fontSize: 11.5, lineHeight: 1.65, flex: 1, minWidth: 0 } }, k.title),
-                    statusChip(k.status),
-                  ),
-                  h('div', { style: { display: 'flex', alignItems: 'center', gap: 5, marginTop: 6, flexWrap: 'wrap' } },
-                    h('span', { style: { color: c.faint, fontSize: 10 } }, '知道'),
-                    (k.known || []).map(function (p) { return chip(p.name + (p.fromChapter ? '·' + p.fromChapter : ''), c.success); }),
-                  ),
-                  h('div', { style: { display: 'flex', alignItems: 'center', gap: 5, marginTop: 4, flexWrap: 'wrap' } },
-                    h('span', { style: { color: c.faint, fontSize: 10 } }, '不知道'),
-                    (k.unknown || []).length ? (k.unknown || []).map(function (n) { return chip(n, c.warn); }) : h('span', { style: { color: c.faint, fontSize: 10.5 } }, '都知道了'),
-                  ),
-                  h('div', { style: { color: c.faint, fontSize: 10, marginTop: 5 } },
-                    (k.chapters || []).filter(Boolean).filter(function (x, i, arr) { return arr.indexOf(x) === i; }).join(' → ')
-                    + (k.publicAtChapter ? ' · 公开于 ' + k.publicAtChapter : '')),
-                );
-              })
-            : emptyState('还没有冲突线索', '秘密（secrets）一旦确认，就会在这里显示知情双方。'),
-          sectionLabel('设定矛盾（另一回事）', h('span', { style: { color: c.faint, fontSize: 10.5 } }, contradictions.length + ' 条')),
+          studioRow('user', '人物知情时间线', '查看知情证据或有意提前揭晓', () => goSheet('knowledge')),
+          h('p', null, activeChapter + ' · 按本章整理信息差，后文证据默认隐藏。'),
+          lineage.rows.length ? lineage.rows.map(r => h('div', { key: r.secret + r.who, className: 'fic-review-person' },
+            h('b', null, r.person + ' · ' + ({ known: '已知情', unknown: '资料不足', later: '尚未得知' })[r.state]),
+            h('p', null, r.what, r.from ? ' · ' + r.from + ' 起' : '', r.override ? ' · 本作改写' : '')))
+            : emptyState('还没有冲突线索', '确认人物和知情时间后，这里会按当前章节显示。'),
+          sectionLabel('原著设定矛盾', h('span', { style: { color: c.faint, fontSize: 10.5 } }, contradictions.length + ' 条')),
           h('div', { style: { color: c.faint, fontSize: 10.5, lineHeight: 1.65 } },
             contradictions.length
-              ? '同一件事在不同章节写得不一样，去「审阅」里裁决；裁决前不进入契约。'
+              ? '同一件事在不同章节写得不一样，在「本章 → 待办」中裁决。'
               : '没有未裁决矛盾。'),
         );
       }
@@ -3132,7 +3388,7 @@ window.__ModuleLoader__.load({
                     h('div', { style: { flex: 1, width: 1, background: c.border, minHeight: 18 } }),
                   ),
                   h('div', { style: { flex: 1, minWidth: 0, paddingBottom: 8 } },
-                    h(card, { padding: '8px 10px', onClick: function () { openChapter(ch.id); } },
+                    h(card, { padding: '8px 10px', onClick: function () { jump({ chapter: ch.id }); } },
                       h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 6 } },
                         h('span', { style: { color: c.faint, fontSize: 10.5, fontVariantNumeric: 'tabular-nums' } }, ch.id),
                         h('span', { style: { color: c.text, fontSize: 12.5, fontWeight: 600, flex: 1, minWidth: 0 } }, ch.title || '(无题)'),
@@ -3193,8 +3449,8 @@ window.__ModuleLoader__.load({
       function sourceView() {
         if (chapterView) {
           return h('div', { style: { padding: '9px 10px 96px' } },
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 } },
-              button({ small: true, icon: 'chevron', onClick: function () { setChapterView(null); }, children: '章节列表' }),
+            h('div', { style: { position: 'sticky', top: 0, padding: '6px 0', background: c.base, zIndex: 2, display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 } },
+              button({ small: true, icon: 'chevron', onClick: fromSource, children: restoreSource ? '返回' : '章节列表' }),
               h('span', { style: { color: c.text, fontSize: 12.5, fontWeight: 600, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
                 chapterView.id + ' ' + (chapterView.title || '')),
               h('span', { style: { color: c.faint, fontSize: 10 } }, chapterView.chars ? chapterView.chars + ' 字' : ''),
@@ -3214,7 +3470,7 @@ window.__ModuleLoader__.load({
                     const focus = chapterView.focus;
                     if (!focus) return full;
                     let start = Number.isFinite(focus.offset) ? focus.offset : -1;
-                    if (start < 0 || full.slice(start, start + 8) !== String(focus.quote || '').slice(0, 8)) {
+                    if (start < 0 || !full.startsWith(String(focus.quote || ''), start)) {
                       start = focus.quote ? full.indexOf(focus.quote) : -1;
                     }
                     if (start < 0) return full;
@@ -3222,7 +3478,7 @@ window.__ModuleLoader__.load({
                     return [
                       full.slice(0, start),
                       h('mark', {
-                        key: 'hit',
+                        key: 'hit', ref: revealHit,
                         style: {
                           background: 'color-mix(in srgb, ' + c.warn + ' 34%, transparent)',
                           color: c.text, borderRadius: 3, padding: '0 1px',
@@ -3258,7 +3514,7 @@ window.__ModuleLoader__.load({
                 ),
                 (searchResult.hits || []).map(function (hit, i) {
                   return h('button', {
-                    key: 'hit' + i, type: 'button', onClick: function () { openChapter(hit.chapter); },
+                    key: 'hit' + i, type: 'button', onClick: function () { openChapter(hit.chapter, { offset: hit.offset, quote: searchResult.term }); },
                     style: { display: 'block', width: '100%', textAlign: 'left', appearance: 'none', background: 'transparent', border: 'none', borderLeft: '2px solid ' + c.border2, padding: '3px 0 3px 8px', margin: '3px 0', color: c.sub, fontSize: 11, lineHeight: 1.6, fontFamily: 'inherit', cursor: 'pointer' },
                   },
                     '「' + hit.quote + '」',
@@ -3293,7 +3549,7 @@ window.__ModuleLoader__.load({
       function reviewSheet() {
         const tabKey = (sheet && sheet.tab) || 'pending';
         return h(Sheet, {
-          title: h('div', { style: { color: c.text, fontSize: 14.5, fontWeight: 600 } }, '审阅队列'),
+          label: '审阅队列', title: h('div', { style: { color: c.text, fontSize: 14.5, fontWeight: 600 } }, '审阅队列'),
           onClose: function () { setSheet(null); },
         },
           tabs([
@@ -3310,6 +3566,7 @@ window.__ModuleLoader__.load({
                           h('span', { style: { color: c.faint, fontSize: 10.5 } }, item.id + (item.chapter ? ' · ' + item.chapter : '')),
                         ),
                         h('div', { style: { color: c.text, fontSize: 11.5, lineHeight: 1.65, margin: '3px 0 6px' } }, item.label),
+                        item.evidence ? h('button', { type: 'button', className: 'fic-proof', onClick: () => jump(item.evidence) }, item.evidence.quote) : null,
                         h('div', { style: { display: 'flex', gap: 5 } },
                           button({ small: true, variant: 'primary', icon: 'check', disabled: busy === '确认 ' + item.id, onClick: function () { return run('确认 ' + item.id, function () { return face.confirm([item.id], activeProject()); }); }, children: '确认' }),
                           button({ small: true, tone: c.error, disabled: busy === '拒绝 ' + item.id, onClick: function () { return run('拒绝 ' + item.id, function () { return face.reject([item.id], activeProject()); }); }, children: '拒绝' }),
@@ -3341,6 +3598,7 @@ window.__ModuleLoader__.load({
       // ── 写作抽屉 ────────────────────────────────────────────────────────────
       function writingSheet() {
         const tags = writing.tags;
+        const ready = writing.phase === 'ready' && !!tags;
         const ORDER = ['本作', '视角', '在场', '称呼', '知情', '世界规则', '时间线', '禁忌', '不确定', '锚点'];
         const findings = (writing.checked && writing.checked.findings) || [];
         const suppressed = (writing.checked && writing.checked.suppressed) || [];
@@ -3354,13 +3612,13 @@ window.__ModuleLoader__.load({
         };
         const waivers = (data && data.waivers) || [];
         const waiverFor = function (f) {
-          return waivers.find(function (w) {
+          return f.waivedBy || waivers.find(function (w) {
             return w.chapter === writing.chapter && w.detector === f.detector && w.code === f.code
               && (!w.quote || !f.quote || w.quote === f.quote);
           });
         };
         const openFindings = findings.filter(function (f) { return !waiverFor(f); });
-        const waivedFindings = findings.filter(function (f) { return Boolean(waiverFor(f)); });
+        const waivedFindings = (writing.checked?.waived || []).concat(findings.filter(f => waiverFor(f)));
 
         const copyContract = async function () {
           const text = writing.markdown || ORDER.map(function (name) {
@@ -3385,12 +3643,19 @@ window.__ModuleLoader__.load({
             '',
             '硬契约（必须遵守）：',
           ];
+          const plan = omit[ch]?.includes('目标') ? null : data?.missions?.[ch];
+          if (plan?.goal || plan?.arc || plan?.beats?.length) {
+            lines.splice(4, 0, '本章写作意图（只指导本次起稿，不作为原著事实）：',
+              ...(plan.goal ? ['目标：' + plan.goal] : []),
+              ...(plan.arc ? ['情绪：' + plan.arc] : []),
+              ...(plan.beats || []).map((beat, index) => (index + 1) + '. ' + beat), '');
+          }
           if (tags && tags['本作']) {
             lines.push('本作设定优先于下文原著事实；两者冲突时按【本作】写，不要拿原著纠正作者。');
           }
           for (const name of ORDER) {
             const value = tags && tags[name];
-            if (value) lines.push('【' + name + '】' + value);
+            if (value && !omit[ch]?.includes(name)) lines.push('【' + name + '】' + value);
           }
           lines.push('');
           lines.push('要求：');
@@ -3402,28 +3667,26 @@ window.__ModuleLoader__.load({
           return lines.join('\n');
         };
 
-        const copyPrompt = async function () {
-          const text = buildPrompt();
-          try {
-            await navigator.clipboard.writeText(text);
-            setNotice({ tone: c.success, text: '起稿指令已复制（' + text.length + ' 字）' });
-          } catch (error) {
-            setNotice({ tone: c.error, text: '复制失败：' + String((error && error.message) || error) });
-          }
-        };
-
         // 侧边栏只做资料台与检查台：正文在工作区的会话里写。
         // 这里把「契约 + 本作 + 约束」复制好，并明确告诉作者下一步去哪。
         const startInConversation = async function () {
           const text = buildPrompt();
           try {
             await navigator.clipboard.writeText(text);
-            setNotice({ tone: c.success, text: '起稿指令已复制。到工作区新建一个对话，粘贴后让 AI 按这一章写；侧边栏只负责契约与检查。' });
+            setNotice({ tone: c.success, text: '起稿指令已复制，可粘贴到会话中。' });
           } catch (error) {
             setNotice({ tone: c.error, text: '复制失败：' + String((error && error.message) || error) });
           }
         };
 
+        const findingLabel = f => ({
+          tag_missing: '缺少标签', tag_mismatch: '标签不符', name_typo: '姓名可能有误', appearance_scar_side: '外貌细节不符',
+          address_taboo: '称呼禁忌', address_retired: '用了旧称呼', address_early: '称呼出现过早',
+          knowledge_attribution_unclear: '说话人不明确', knowledge_early_dialogue: '角色提前说出秘密',
+          knowledge_early_narration: '视角人物提前知情', knowledge_spoken_early: '秘密尚未公开',
+          worldrule_violation: '世界规则冲突', au_leak: '混入 AU 设定', unknown_asserted: '断言未决事实',
+          headcanon_undeclared: '私设混入原著', branch_cross: '分线冲突', copy_20: '与原文连续重合',
+        })[f.code] || f.code;
         const savePromote = async function (f) {
           const draft = promoteDraft || {};
           const title = String(draft.title || '').trim();
@@ -3432,25 +3695,10 @@ window.__ModuleLoader__.load({
             setNotice({ tone: c.warn, text: '登记本作改动要写标题和一句说明。' });
             return;
           }
-          setBusy('登记改动');
-          try {
-            await face.addDelta({
-              kind: kindOfDetector(f.detector),
-              title,
-              statement,
-              fromChapter: writing.chapter,
-              source: 'finding',
-              suppress: [{ detector: f.detector, code: f.code, quote: f.quote, chapter: writing.chapter }],
-            }, project || undefined);
-            setPromoteDraft(null);
-            setNotice({ tone: c.success, text: '已登记为本作设定：检查器以后不再按原著报这条。' });
-            await refresh();
-            if (String(writing.draft || '').trim()) await doCheck();
-          } catch (error) {
-            setNotice({ tone: c.error, text: '登记失败：' + String((error && error.message) || error) });
-          } finally {
-            setBusy('');
-          }
+          await previewDelta({
+            kind: kindOfDetector(f.detector), title, statement, fromChapter: writing.chapter, source: 'finding',
+            suppress: f.quote?.trim() ? [{ detector: f.detector, code: f.code, quote: f.quote, chapter: writing.chapter }] : [],
+          });
         };
 
         const saveWaive = async function (f) {
@@ -3461,7 +3709,8 @@ window.__ModuleLoader__.load({
             await face.waive(writing.chapter, f.detector + '/' + f.code, f.quote || '', reason, project || undefined);
             setWaiveDraft(null);
             setNotice({ tone: c.success, text: '已记录忽略：' + reason });
-            await refresh();
+            const revision = await refresh();
+            if (Number.isInteger(revision) && draftCache.current.get(writing.chapter) === writing.draft) await doCheck(revision);
           } catch (error) {
             setNotice({ tone: c.error, text: '忽略失败：' + String((error && error.message) || error) });
           } finally {
@@ -3470,37 +3719,39 @@ window.__ModuleLoader__.load({
         };
 
         const undoWaive = async function (id) {
+          if (busy) return;
+          setBusy('撤销忽略');
           try {
             await face.unwaive(id, project || undefined);
             setNotice({ tone: c.success, text: '已撤销忽略 ' + id });
-            await refresh();
+            const revision = await refresh();
+            if (Number.isInteger(revision) && draftCache.current.get(writing.chapter) === writing.draft) await doCheck(revision);
           } catch (error) {
             setNotice({ tone: c.error, text: '撤销失败：' + String((error && error.message) || error) });
-          }
+          } finally { setBusy(''); }
         };
 
-        const tinyLink = { appearance: 'none', border: 'none', background: 'transparent', color: c.brand, fontSize: 10.5, fontFamily: 'inherit', cursor: 'pointer', padding: '0 2px' };
+        const tinyLink = { appearance: 'none', border: 'none', background: 'transparent', color: 'var(--fic-accent)', fontSize: 12, fontFamily: 'inherit', cursor: 'pointer', padding: '4px 2px', minHeight: 30 };
 
         return h(Sheet, {
           title: h('div', { style: { display: 'flex', alignItems: 'center', gap: 7 } },
-            h('span', { style: { color: c.text, fontSize: 14.5, fontWeight: 600 } }, '写作准备'),
-            h('span', { style: { color: c.faint, fontSize: 10.5 } }, '这一章 AI 看到了什么；正文去工作区写'),
+            h('span', { style: { color: c.text, fontSize: 14.5, fontWeight: 600 } }, sheet.section === 'check' ? '草稿检查' : '写作准备'),
+            h('span', { style: { color: c.faint, fontSize: 10.5 } }, sheet.section === 'check' ? chapterTitle(writing.chapter) + ' · 只检查，不改稿' : '核对本章资料，复制后粘贴到会话'),
           ),
-          onClose: function () { setSheet(null); },
+          onClose: returnSheet,
         },
-          h('div', { style: { display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 } },
-            h('span', { style: { color: c.faint, fontSize: 10.5 } }, '章节'),
-            h('select', {
-              value: writing.chapter,
+          h('div', { className: 'fic-prompt-row' },
+            h('select', { 'aria-label': '写作章节',
+              value: writing.chapter, disabled: !!busy,
               onChange: function (event) { switchWritingChapter(event.target.value); },
               style: { appearance: 'none', border: '1px solid ' + c.border, background: c.layer2, color: c.text, borderRadius: 8, padding: '4px 7px', fontSize: 11.5, fontFamily: 'inherit', outline: 'none', flex: 1, minWidth: 0 },
-            }, chapters.map(function (ch) { return h('option', { key: ch.id, value: ch.id }, ch.id + ' ' + (ch.title || '')); })),
-            button({ small: true, icon: 'bookmark', onClick: copyContract, children: '复制契约' }),
-            button({ small: true, icon: 'pen', onClick: function () { setShowPrompt(!showPrompt); }, children: '起稿指令' }),
+            }, scenes.map(function (ch) { return h('option', { key: ch.id, value: ch.id }, ch.id + ' ' + (ch.title || '')); })),
+            button({ small: true, icon: 'bookmark', disabled: !ready, onClick: copyContract, children: '复制契约' }),
+            button({ small: true, icon: 'pen', disabled: !ready, onClick: () => setShowPrompt(!showPrompt), children: showPrompt ? '收起指令' : '预览指令' }),
           ),
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8 } },
-            button({ small: true, variant: 'primary', icon: 'pen', onClick: startInConversation, children: '去会话开写' }),
-            h('span', { style: { color: c.faint, fontSize: 10, lineHeight: 1.5 } }, '复制起稿指令；正文在工作区新对话里写，写完再贴回来检查'),
+            button({ small: true, variant: 'primary', icon: 'pen', disabled: !ready, onClick: startInConversation, children: '复制起稿指令' }),
+            h('span', { style: { color: c.faint, fontSize: 10, lineHeight: 1.5 } }, '复制后粘贴到会话，写完再回来检查'),
           ),
           writing.phase === 'loading' ? h('div', { style: { color: c.faint, fontSize: 12, padding: 10 } }, '编译契约…')
             : writing.phase === 'error' ? h('div', { style: { color: c.error, fontSize: 12, padding: 10 } }, '编译失败：' + writing.error)
@@ -3509,12 +3760,17 @@ window.__ModuleLoader__.load({
                     showPrompt
                       ? h('div', { style: { marginBottom: 9 } },
                           h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 } },
-                            h('span', { style: { color: c.faint, fontSize: 10.5, flex: 1, minWidth: 0 } }, '起稿指令：契约 + 格式 + 约束，可复制到会话里让模型照着写'),
-                            button({ small: true, icon: 'bookmark', onClick: copyPrompt, children: '复制' }),
-                            button({ small: true, onClick: function () { setShowPrompt(false); }, children: '收起' }),
+                            h('span', { style: { color: c.faint, fontSize: 10.5, flex: 1, minWidth: 0 } }, '勾选本次起稿需要的资料，预览会同步更新。'),
+
                           ),
+                          h('div', { className: 'fic-actions' }, ['目标', '视角', '知情', '锚点'].map(name => h('label', { key: name, className: 'fic-checkrow' },
+                            h('input', { type: 'checkbox', checked: !omit[writing.chapter]?.includes(name), onChange: e => {
+                              const fields = new Set(omit[writing.chapter] || []);
+                              if (e.target.checked) fields.delete(name); else fields.add(name);
+                              setOmit({ ...omit, [writing.chapter]: [...fields] });
+                            } }), name))),
                           h('textarea', {
-                            readOnly: true, value: buildPrompt(), rows: 9,
+                            'aria-label': '起稿指令', readOnly: true, value: buildPrompt(), rows: 9,
                             style: {
                               width: '100%', boxSizing: 'border-box', resize: 'vertical', appearance: 'none',
                               border: '1px solid ' + c.border2, background: c.layer2, color: c.sub,
@@ -3535,9 +3791,15 @@ window.__ModuleLoader__.load({
                     }),
                     sectionLabel('草稿检查'),
                     h('textarea', {
-                      value: writing.draft, rows: 5,
+                      ref: draftBox, value: writing.draft, rows: 5,
                       placeholder: '把一段草稿贴进来，按这一章的契约检查…',
-                      onChange: function (event) { setWriting(Object.assign({}, writing, { draft: event.target.value })); },
+                      onChange: function (event) {
+                        ++checkSeq.current;
+                        const draft = event.target.value;
+                        draftCache.current.set(writing.chapter, draft);
+                        setWriting(prev => ({ ...prev, draft, checked: null }));
+                        setPromoteDraft(null); setWaiveDraft(null);
+                      },
                       style: {
                         width: '100%', boxSizing: 'border-box', resize: 'vertical', appearance: 'none',
                         border: '1px solid ' + c.border, background: c.layer2, color: c.text,
@@ -3545,11 +3807,11 @@ window.__ModuleLoader__.load({
                         fontFamily: 'inherit', outline: 'none', whiteSpace: 'pre-wrap',
                       },
                     }),
-                    h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap' } },
-                      button({ variant: 'primary', small: true, disabled: busy === '检查', onClick: doCheck, children: busy === '检查' ? '检查中…' : '运行检查' }),
+                    h('div', { ref: reportBox, role: 'status', style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap' } },
+                      button({ variant: 'primary', small: true, disabled: !!busy, onClick: doCheck, children: busy === '检查' ? '检查中…' : '运行检查' }),
                       writing.checked
                         ? h('span', { style: { color: summary.blockers ? c.error : summary.warnings ? c.warn : c.success, fontSize: 11 } },
-                            'blocker ' + (summary.blockers || 0) + ' · warning ' + (summary.warnings || 0) + ' · 必检 ' + (summary.gateFindings || 0)
+                            '阻断 ' + (summary.blockers || 0) + ' · 提醒 ' + (summary.warnings || 0) + ' · 必检 ' + (summary.gateFindings || 0)
                             + (summary.suppressed ? ' · 本作放过 ' + summary.suppressed : '')
                             + (waivedFindings.length ? ' · 已忽略 ' + waivedFindings.length : ''))
                         : h('span', { style: { color: c.faint, fontSize: 10.5 } }, '只报告，不改稿'),
@@ -3563,11 +3825,16 @@ window.__ModuleLoader__.load({
                           const promoting = promoteDraft && promoteDraft.key === draftKey;
                           return h('div', { key: 'f' + i, style: { marginTop: 6, padding: '6px 8px', borderLeft: '3px solid ' + tone, background: c.layer2, borderRadius: '0 7px 7px 0' } },
                             h('div', { style: { display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' } },
-                              chip(f.severity, tone),
-                              h('span', { style: { color: c.faint, fontSize: 10 } }, f.detector + '/' + f.code),
+                              chip(({ blocker: '阻断', warning: '提醒' })[f.severity] || '提示', tone),
+                              h('b', { title: f.detector + '/' + f.code, style: { fontSize: 12 } }, findingLabel(f)),
                               h('span', { style: { marginLeft: 'auto', display: 'inline-flex', gap: 6 } },
                                 f.offset !== null && f.offset !== undefined
-                                  ? h('button', { type: 'button', onClick: function () { openChapter(writing.chapter, { offset: f.offset, quote: f.quote }); }, style: tinyLink }, '看原文')
+                                  ? h('button', { type: 'button', onClick: () => {
+                                    const ev = f.canonRef?.knownBy?.evidence;
+                                    if (ev?.chapter) jump(ev);
+                                    else if (f.detector === 'knowledge') goSheet('knowledge');
+                                    else jump({ chapter: writing.chapter, quote: f.quote, offset: f.offset });
+                                  }, style: tinyLink }, '看依据')
                                   : null,
                                 h('button', {
                                   type: 'button',
@@ -3575,8 +3842,8 @@ window.__ModuleLoader__.load({
                                     setPromoteDraft({
                                       key: draftKey,
                                       finding: f,
-                                      title: (f.detector || '') + '/' + (f.code || '') + ' 的有意改动',
-                                      statement: '本作中「' + (f.quote || '这一段') + '」是有意改动，不是笔误；按本作设定处理。',
+                                      title: findingLabel(f) + ' · 有意改写',
+                                      statement: '本作保留「' + (f.quote || '这一段') + '」的写法。',
                                     });
                                   },
                                   style: tinyLink,
@@ -3585,7 +3852,9 @@ window.__ModuleLoader__.load({
                               ),
                             ),
                             h('div', { style: { color: c.text, fontSize: 11.5, lineHeight: 1.7, marginTop: 3 } }, f.quote),
-                            f.why ? h('div', { style: { color: c.sub, fontSize: 10.5, marginTop: 2 } }, f.why) : null,
+                            f.detector === 'knowledge' && f.canonRef?.knownBy?.fromChapter
+                              ? h('div', { style: { color: c.sub, fontSize: 12 } }, '本章尚未得知这条线索。「看依据」会打开后文原句。')
+                              : f.why ? h('div', { style: { color: c.sub, fontSize: 11.5, marginTop: 2 } }, f.why) : null,
                             editing
                               ? h('div', { style: { marginTop: 6, display: 'flex', gap: 5, alignItems: 'center' } },
                                   h('input', {
@@ -3611,7 +3880,7 @@ window.__ModuleLoader__.load({
                                     style: { width: '100%', boxSizing: 'border-box', resize: 'vertical', appearance: 'none', border: '1px solid ' + c.border2, background: c.layer, color: c.text, borderRadius: 7, padding: '4px 7px', fontSize: 11, lineHeight: 1.6, fontFamily: 'inherit', outline: 'none' },
                                   }),
                                   h('div', { style: { display: 'flex', gap: 5 } },
-                                    button({ small: true, variant: 'primary', disabled: busy === '登记改动', onClick: function () { return savePromote(f); }, children: '登记' }),
+                                    button({ small: true, variant: 'primary', disabled: busy === '登记改动', onClick: function () { return savePromote(f); }, children: '预览影响' }),
                                     button({ small: true, onClick: function () { setPromoteDraft(null); }, children: '取消' }),
                                   ),
                                 )
@@ -3694,7 +3963,7 @@ window.__ModuleLoader__.load({
           onClose: function () { setSheet(null); },
         },
           h('div', { style: { color: c.faint, fontSize: 10.5, lineHeight: 1.7, marginBottom: 6 } },
-            '原著向场景里出现这些词，检查器会报 blocker/warning：AU 规则 → au_leak，私设句 → headcanon，错名 → name_typo。'),
+            '检查原著向草稿时，将提示误用的 AU 规则、私设句和错名。'),
 
           sectionLabel('AU 规则', chip(String(d.auRules.length), c.faint)),
           d.auRules.length
@@ -3759,18 +4028,23 @@ window.__ModuleLoader__.load({
         if (!book && (!project || (tab !== 'comic' && tab !== 'hongguo'))) {
           return emptyState('选择一本原著', '从上方切换已有项目，或点击「导入原著」创建新项目。');
         }
-        if (tab === 'comic') return h(MediaView, { face, subRefresh, refresh: manualRefresh, refreshing, project: activeProject(), kind: 'comic' });
-        if (tab === 'hongguo') return h(MediaView, { face, subRefresh, refresh: manualRefresh, refreshing, project: activeProject(), kind: 'hongguo' });
+
         if (tab === 'canon') {
-          if (!book) return emptyState('还没有设定数据', '先在「下一步」里导入原著；分析结果确认后，人物/势力/关系/世界/冲突会出现在这里。');
-          const inner = sub === 'characters' ? characterGrid()
+          if (!book) return emptyState('还没有设定数据', '从顶部导入原著，确认资料后可在这里查看人物、势力、关系和世界设定。');
+          const inner = sub === 'comic' || sub === 'hongguo'
+            ? h(MediaView, { key: sub, face, subRefresh, refresh: manualRefresh, refreshing, project: activeProject(), kind: sub })
+            : sub === 'characters' ? characterGrid()
             : sub === 'factions' ? factionGrid()
               : sub === 'relations' ? relationView()
                 : sub === 'world' ? worldView()
                   : sub === 'source' ? sourceView()
                     : conflictView();
           return h('div', { className: 'fic-canon' },
-            chips(),
+            h('div', { className: 'fic-source-nav' }, [['characters','小说'], ['comic','漫画'], ['hongguo','红果']].map(([id, label]) =>
+              h('button', { key: id, type: 'button', 'aria-pressed': id === 'characters' ? !['comic','hongguo'].includes(sub) : id === sub,
+                onClick: () => { clearReader(); setSub(id); setNotice(null); } }, label)),
+              h('button', { type: 'button', className: 'fic-link', disabled: !!busy, onClick: () => collect(activeChapter || chapters[0]?.id) }, '整理人物')),
+            sub !== 'comic' && sub !== 'hongguo' ? chips() : null,
             h('div', { style: { flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' } }, inner),
           );
         }
@@ -3813,7 +4087,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'fic-sect-title' }, '作者私设'),
             h('span', { className: 'fic-sect-meta' }, '检查器要抓的签名')),
           h('div', { className: 'fic-acc' },
-            h('div', { className: 'fic-acc-head', onClick: function () { setSheet({ kind: 'declare' }); } },
+            h('button', { type: 'button', className: 'fic-acc-head', onClick: function () { setSheet({ kind: 'declare' }); } },
               h('span', { className: 't' }, 'AU 规则 / 私设句 / 错名'),
               h('span', { className: 'n' }, '不进 canon'),
               h('span', { style: { color: c.faint, fontSize: 11 } }, '打开 ›'))));
@@ -3822,7 +4096,19 @@ window.__ModuleLoader__.load({
       // ── 抽屉路由 ────────────────────────────────────────────────────────────
       let sheetNode = null;
       if (sheet) {
-        if (sheet.kind === 'character') {
+        if (sheet.kind === 'library') sheetNode = studioWrap('当前书库',
+          h('b', null, data?.title || project), h('small', null, '项目修订 ' + data?.revision + ' · ' + chapters.length + ' 章'),
+          h('p', null, '退出后保留原著和已保存的资料。可从书库重新打开。'),
+          studioButton('退出项目', () => selectProject('')));
+        else if (sheet.kind === 'tools') sheetNode = toolsSheet();
+        else if (sheet.kind === 'organize' || sheet.kind === 'secret') sheetNode = organizer(sheet.kind === 'secret');
+        else if (sheet.kind === 'knowledge') sheetNode = knowledgeSheet();
+        else if (sheet.kind === 'impact') sheetNode = impactSheet();
+        else if (sheet.kind === 'undo') sheetNode = studioWrap('撤销本作改写',
+          h('b', null, sheet.row.title), h('p', null, '仅移除本项目的这条设定。对应的原著检查将恢复，正文保持不变。'),
+          h('div', { className: 'fic-actions' }, studioButton('取消', returnSheet),
+            studioButton('确认撤销', () => writeStudio('undo', { id: sheet.row.id }, '已撤销本作改写'), true)));
+        else if (sheet.kind === 'character') {
           const ch = (book.characters || []).find(function (x) { return x.id === sheet.id; });
           sheetNode = ch ? characterSheet(ch) : null;
         } else if (sheet.kind === 'faction') {
@@ -3862,7 +4148,7 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         {
-          className: 'fic-panel',
+          className: 'fic-panel', ref: panelBox,
           style: {
             position: 'relative', height: '100%', display: 'flex', flexDirection: 'column',
             background: c.base, color: c.text, fontFamily: 'inherit', fontSize: 12.5,
@@ -3871,7 +4157,7 @@ window.__ModuleLoader__.load({
         },
         h(Styles, null),
         header,
-        nextStrip(),
+
         project ? tabBar : null,
         h('div', {
           style: {
@@ -3880,11 +4166,12 @@ window.__ModuleLoader__.load({
             overflow: tab === 'canon' ? 'hidden' : tab === 'write' ? 'hidden' : 'auto',
           },
         }, content()),
+        book ? chapterFooter() : null,
         sheetNode,
         notice
-          ? h('div', {
+          ? h('div', { role: 'status', className: 'fic-notice',
               style: {
-                position: 'absolute', left: 10, right: 10, bottom: 10, zIndex: 50,
+                position: 'absolute', left: 10, right: 10, bottom: 10, zIndex: 50, maxHeight: '25%', overflow: 'auto',
                 padding: '7px 10px', borderRadius: 9, fontSize: 11.5, lineHeight: 1.6,
                 background: c.layer3, color: notice.tone || c.text, border: '1px solid ' + c.border2,
               },
@@ -3903,20 +4190,49 @@ window.__ModuleLoader__.load({
 
     // ── 会话头入口 ────────────────────────────────────────────────────────────
     function OpenButton(props) {
+      const [active, setActive] = React.useState(() => !!props.active?.());
+      const [show, setShow] = React.useState(!props.composer);
+      React.useEffect(() => {
+        let frame;
+        const update = () => {
+          cancelAnimationFrame(frame);
+          frame = requestAnimationFrame(() => {
+            setActive(!!props.active?.());
+            if (props.composer) {
+              const header = document.querySelector('[data-fic-header]');
+              setShow(!header?.getClientRects().length);
+            }
+          });
+        };
+        const observer = new MutationObserver(update);
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden','aria-selected','data-state'] });
+        update();
+        window.addEventListener('resize', update);
+        document.addEventListener('click', update);
+        return () => {
+          observer.disconnect(); cancelAnimationFrame(frame);
+          window.removeEventListener('resize', update); document.removeEventListener('click', update);
+        };
+      }, [props.active, props.composer]);
+      if (!show) return null;
       return h(
         'button',
         {
           type: 'button',
-          title: '同人写作闸门：原著档案 / 契约 / 检查',
+          title: active ? '收起同人工作室' : '打开同人工作室 · 查原著、看设定和检查草稿',
+          'aria-label': active ? '收起同人工作室' : '打开同人工作室', 'aria-expanded': active,
+          'data-fic-launch': 'true', 'data-fic-header': props.composer ? undefined : 'true',
           onClick: props.open,
           style: {
             appearance: 'none', border: '1px solid var(--dsw-alias-border-l1)',
-            background: 'transparent', color: 'var(--dsw-alias-label-secondary)',
-            borderRadius: 6, padding: '2px 8px', fontSize: 12, lineHeight: '18px',
+            background: active ? 'light-dark(#e4f2ed,#203d37)' : 'transparent',
+            color: active ? 'light-dark(#126658,#84dcc0)' : 'var(--dsw-alias-label-secondary)',
+            borderRadius: 8, padding: '4px 9px', fontSize: 12, lineHeight: '18px', minHeight: 30,
+            display: 'inline-flex', alignItems: 'center', gap: 5,
             cursor: 'pointer', fontFamily: 'inherit',
           },
         },
-        '同人',
+        h(Icon, { name: 'book', size: 16 }), '同人', props.composer ? null : h(Icon, { name: 'pane', size: 14 }),
       );
     }
 
@@ -3925,6 +4241,12 @@ window.__ModuleLoader__.load({
       async apply(ctx) {
         // v0.2.3：面板读数据走 panel remote（Host 进程内调用），不再执行 /fic 命令。
         // 命令通道只留给作者显式写操作（on/off、plan set、confirm/reject/resolve…）。
+        const isActive = () => ctx.sidebarRight.active?.()?.kind === KIND && !!ctx.sidebarRight.isExpanded?.();
+        const hide = () => {
+          const current = ctx.sidebarRight.active?.();
+          if (current?.kind === KIND && typeof ctx.sidebarRight.hide === 'function') ctx.sidebarRight.hide(current.id);
+          else ctx.sidebarRight.toggleExpanded?.();
+        };
         let panelRemote = null
         try {
           const dispose = await ctx.remote.$mount(TYPERT_REMOTE)
@@ -3953,6 +4275,13 @@ window.__ModuleLoader__.load({
                     // 远端命令调用的返回是 RPC 包装：{ ok, value?, error? }；
                     // value 是宿主 CommandExecution：{ commandId, result: { kind, text? } }。
                     async function run(line) {
+                      // 资料操作不向会话追加路径、任务卡或原文。只有切换模型工具走宿主命令。
+                      // 兼容不提供新接口的旧宿主。写入失败不得自动回退重发。
+                      if (typeof panelRemote?.updatePanel === 'function' && !/^\/fic (?:on|off)$/.test(line)) {
+                        const result = await callRemote('updatePanel', { operation: line.slice(5) });
+                        if (result?.kind !== 'success') throw new Error(result?.text || '工作室操作未完成');
+                        return result.text;
+                      }
                       let rpc;
                       try {
                         rpc = await ctx.remote.commands.execute(sessionId, line, []);
@@ -3987,7 +4316,7 @@ window.__ModuleLoader__.load({
                     const unwrap = (rpc) => {
                       if (rpc && rpc.ok === false) {
                         const reason = rpc.error ? (rpc.error.message || rpc.error.code) : '未知错误';
-                        throw new Error('面板读接口调用失败：' + String(reason || ''));
+                        throw new Error('工作室请求失败：' + String(reason || ''));
                       }
                       return rpc && typeof rpc === 'object' && 'value' in rpc ? rpc.value : rpc;
                     };
@@ -4000,6 +4329,7 @@ window.__ModuleLoader__.load({
                     };
 
                     return {
+                      hide,
                       load: function (project) {
                         return callRemote('getPanel', { project: project || null });
                       },
@@ -4012,6 +4342,8 @@ window.__ModuleLoader__.load({
                       media: function (request, project) {
                         return callRemote('media', Object.assign({}, request || {}, { project: project || null }));
                       },
+                      studio: request => callRemote('studio', request),
+                      disable: () => run('/fic off'),
                       analysis: function (request, project) {
                         return callRemote('analysis', Object.assign({}, request || {}, { project: project || null }));
                       },
@@ -4042,7 +4374,7 @@ window.__ModuleLoader__.load({
                         let line = '/fic plan set ' + id;
                         const add = function (flag, value) {
                           if (value === undefined || value === null || value === '') return;
-                          const text = Array.isArray(value) ? value.join(SEP) : String(value);
+                          const text = Array.isArray(value) ? value.join(SEP) + SEP : String(value);
                           line += ' ' + flag + ' ' + encodeURIComponent(text);
                         };
                         add('--title', p.title);
@@ -4171,7 +4503,7 @@ window.__ModuleLoader__.load({
                     return '同人工作室';
                   },
                   description: function () {
-                    return '总览 / 设定（人物·势力·关系·世界·冲突·本作）/ 剧情 / 原文；本作设定优先于原著，审阅徽标与写作抽屉。';
+                    return '本章管理任务与检查，原著管理小说、漫画与短剧，本作记录改写，剧情核对时间线。';
                   },
                 },
               ],
@@ -4180,27 +4512,16 @@ window.__ModuleLoader__.load({
           'novel-fanfic: sidebar tab',
         );
 
-        ctx.effect(
-          () =>
-            ctx.slots.inject('conversation.session.header.utilities', function () {
-              return ctx.slots.register(
-                {
-                  name: 'conversation.session.header.utilities',
-                  id: 'novel-fanfic-open',
-                  order: 40,
-                  inject: function () {
-                    return {
-                      open: function () {
-                        ctx.sidebarRight.openTab(KIND);
-                      },
-                    };
-                  },
-                },
-                OpenButton,
-              );
+        // 新建会话还没有会话头。工具条挂载后只保留上方的常规入口。
+        for (const [name, composer] of [['conversation.session.header.utilities', false], ['conversation.input.left', true]]) {
+          ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({
+            name, id: composer ? 'novel-fanfic-composer' : 'novel-fanfic-open', order: 40,
+            inject: () => ({
+              composer, active: isActive,
+              open: () => { if (isActive()) hide(); else ctx.sidebarRight.openTab(KIND); },
             }),
-          'novel-fanfic: header button',
-        );
+          }, OpenButton)), 'novel-fanfic: ' + name);
+        }
       },
     };
   },

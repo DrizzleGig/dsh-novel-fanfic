@@ -10,7 +10,7 @@ const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
 const book = buildBook({ chapters: [{ id: 'ch001', title: '开篇', ordinal: 1, chars: 9 }] });
 const sample = { project: 'first', revision: 1, book, status: {}, pending: [], contradictions: [] };
 
-async function mount(t, initial) {
+async function mount(t, initial, overrides = {}) {
   const dom = new JSDOM('<main></main>', { url: 'http://localhost/' });
   const { window } = dom;
   globalThis.window = window;
@@ -47,7 +47,7 @@ async function mount(t, initial) {
       return { project: 'second', file, digest: 'abc', chapters: [] };
     },
   };
-  await act(async () => root.render(React.createElement(Panel, face)));
+  await act(async () => root.render(React.createElement(Panel, { ...face, ...overrides })));
   const click = async label => {
     const btn = [...el.querySelectorAll('button')].find(b => b.title === label || b.textContent === label);
     assert.ok(btn && !btn.disabled, '可点击 ' + label);
@@ -86,6 +86,7 @@ test('#1 已有书籍时可导入第二本，切换标签和刷新后仍可用',
   const { el, click, input, calls } = await mount(t, sample);
   await click('导入原著');
   assert.ok(input());
+  await click('原著');
   await click('漫画');
   assert.equal(input(), null);
   await click('刷新');
@@ -94,6 +95,7 @@ test('#1 已有书籍时可导入第二本，切换标签和刷新后仍可用',
   assert.ok(input());
   await click('刷新');
   assert.ok(input());
+  await click('书库');
   assert.match(el.textContent, /退出项目/);
 });
 
@@ -105,4 +107,39 @@ test('#1 初次加载慢时，旧书加载完成不能挤掉已打开的导入�
   assert.ok(field);
   await act(async () => resolve(sample));
   assert.equal(input(), field);
+});
+
+test('冷启动先恢复右栏时自动重连会话，只重试读操作', async t => {
+  let count = 0;
+  const { el, calls } = await mount(t, sample, { async load() {
+    if (++count === 1) throw new Error('会话尚未加载或已关闭，请重新打开会话后重试。');
+    return sample;
+  } });
+  await act(async () => new Promise(resolve => setTimeout(resolve, 500)));
+  assert.equal(count, 2);
+  assert.equal(calls.filter(item => item === 'projects').length, 2);
+  assert.ok(el.querySelector('[aria-label="切换项目"]'));
+  assert.doesNotMatch(el.textContent, /读不到项目状态|会话尚未加载/);
+});
+
+test('多条节拍与开放问题使用真实换行，再编辑目标不会合成单条', async t => {
+  const old = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = fn => setTimeout(fn, 0);
+  t.after(() => { if (old) globalThis.requestAnimationFrame = old; else delete globalThis.requestAnimationFrame; });
+  const mission = { goal: '怀疑', beats: ['敲门', '藏信'], openQuestions: ['何时揭晓', '谁会看到'] };
+  const initial = { ...sample, chapters: [{ id: 'ch001', title: '开篇' }], missions: { ch001: mission } };
+  let saved;
+  const { el, click } = await mount(t, initial, { async planSet(id, payload) { saved = payload; } });
+  await click('编辑');
+  const text = el.querySelector('textarea[placeholder*="一行一个"]');
+  assert.equal(text.value, '敲门\n藏信');
+  const goal = el.querySelector('textarea[placeholder*="一句话"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(goal, '推迟揭晓');
+    goal.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  await click('保存');
+  assert.deepEqual(saved.beats, mission.beats);
+  assert.deepEqual(saved.openQuestions, mission.openQuestions);
+  assert.equal(saved.goal, '推迟揭晓');
 });

@@ -172,3 +172,25 @@ test('/fic plan set 后再 get 能读回，clear 之后契约回到无元数据'
   const compiled = await contractOf('ch004');
   assert.doesNotMatch(compiled.markdown, /任务卡：有/);
 });
+
+test('只改目标不清空任务卡的其他字段，显式清空列表能落盘', async () => {
+  const commands = [];
+  apply({
+    tools: { register: () => () => {} },
+    commands: { register(def) { commands.push(def); return () => {}; } },
+  }, { root, project, fixture: fixtureDir, stateDir: mkdtempSync(path.join(os.tmpdir(), 'fic-mission-patch-')) });
+  const run = line => commands[0].handler({ agent: { session: { id: 'patch' } }, rawInput: line });
+  const get = async () => JSON.parse((await run('plan get ch003 --json')).text).mission;
+  await run('plan set ch003 --pov 江临 --title 回潮 --reader 悬念 --place-time 码头 --arc 怀疑 --beats 甲|乙 --open 何时回信');
+  await run('plan set ch003 --goal 错过');
+  const current = await get();
+  assert.deepEqual([current.title, current.pov, current.readerExpectation, current.placeTime, current.goal, current.arc],
+    ['回潮', '江临', '悬念', '码头', '错过', '怀疑']);
+  assert.deepEqual(current.beats, ['甲', '乙']);
+  await run('plan set ch003 --beats %1F --open %1F --arc %20');
+  const cleared = await get();
+  assert.deepEqual(cleared.beats, []);
+  assert.deepEqual(cleared.openQuestions, []);
+  assert.equal(cleared.goal, '错过');
+  assert.equal(cleared.arc, '');
+});

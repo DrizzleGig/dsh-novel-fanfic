@@ -1,7 +1,7 @@
 // 客户端模块的单元测试：不启动浏览器，用假的 window.__ModuleLoader__ 捕获 factory，
 // 再用假 ctx 调 apply，验证侧栏 tab / 面板 / 入口按钮的注册与数据通道约定。
 //
-// v0.2.3：面板读取走 panel remote（Host 进程内），不再执行 /fic 命令；写操作仍走命令。
+// 兼容旧宿主的命令写入，并单独测试新宿主的面板写入。
 // 这里的 harness 同时提供假 remote 与假命令通道，任何读操作落到命令通道都会失败。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -129,7 +129,11 @@ test('client 导出 inject 并注册侧栏 tab type、面板与入口按钮', as
   assert.ok(header, '应当注册会话头按钮');
   assert.equal(header.options.id, 'novel-fanfic-open');
 
+  const fallback = calls.registered.find(({ options }) => options.name === 'conversation.input.left');
+  assert.equal(fallback.options.inject('new').composer, true);
+  assert.equal(header.options.inject('existing').composer, false);
   assert.deepEqual(calls.injected.sort(), [
+    'conversation.input.left',
     'conversation.session.header.utilities',
     'sidebar.right.pane.tab',
   ]);
@@ -194,7 +198,7 @@ test('入口按钮调用 sidebarRight.openTab("fanfic")', async () => {
   assert.equal(calls.openedTab, 'fanfic');
 });
 
-test('读章节走 remote；确认/拒绝/裁决仍走命令，并显式带项目', async () => {
+test('旧接口读章节走 remote；确认/拒绝/裁决仍走命令，并显式带项目', async () => {
   const { module } = await loadClientModule();
   const executed = [];
   const { ctx, calls, remoteCalls } = fakeCtx({
@@ -365,4 +369,21 @@ test('写作抽屉与原文检索走 remote；搜索把 term/limit 结构化传�
   assert.equal(found.total, 1);
   assert.deepEqual(remoteCalls.map((c) => c.method), ['getContract', 'search']);
   assert.deepEqual(remoteCalls[1].request, { term: '阿砚', limit: 20, project: null });
+});
+
+test('新接口保存不产生会话命令卡，失败禁止重复提交', async () => {
+  const { module } = await loadClientModule();
+  const { ctx, calls } = fakeCtx();
+  const panel = ctx.get('remote.novelFanficPanel');
+  const ops = [];
+  panel.updatePanel = async (sessionId, req) => {
+    ops.push(req.operation);
+    return { ok: true, value: ops.length === 1 ? { kind: 'success', text: '{}' } : { kind: 'error', text: '停止写入' } };
+  };
+  await module.apply(ctx);
+  const face = paneOf(calls).options.inject('my-session');
+  await face.planSet('ch001', { goal: '见面' }, 'book');
+  assert.match(ops[0], /^plan set ch001 /);
+  await assert.rejects(face.confirm(['char_001'], 'book'), /停止写入/);
+  assert.equal(ops.length, 2);
 });

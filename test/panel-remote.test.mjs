@@ -58,11 +58,11 @@ test('Host 提供 novelFanficPanelView，与 /fic 共用 handler，且不需要�
   assert.ok(snapshot && typeof snapshot === 'object')
 })
 
-test('remote 契约：16 个方法、namespace/service 固定，客户端内嵌协议与 Host 一致', () => {
+test('remote 契约：18 个方法、namespace/service 固定，客户端内嵌协议与 Host 一致', () => {
   const methods = DESCRIPTORS.map((descriptor) => descriptor.method).sort()
   assert.deepEqual(methods, [
     'analysis', 'avatar', 'checkDraft', 'getAvatar', 'getChapter', 'getContract', 'getDeltas', 'getPanel', 'getPlan', 'identity',
-    'listImportFiles', 'listProjects', 'media', 'pickDirectory', 'previewImport', 'search',
+    'listImportFiles', 'listProjects', 'media', 'pickDirectory', 'previewImport', 'search', 'studio', 'updatePanel',
   ])
   for (const descriptor of DESCRIPTORS) {
     assert.equal(descriptor.namespace, 'novelFanficPanel')
@@ -165,4 +165,17 @@ test('0.2.3 源码守卫：客户端读适配器不再拼 /fic 读命令', () =>
     assert.ok(!client.includes(line), `客户端读路径不应再出现 ${line}`)
   }
   assert.ok(client.includes('callRemote('), '读操作应走 panel remote')
+})
+
+test('侧栏保存经会话内的插件处理器，不接受其他命令或未预览导入', async () => {
+  const { ctx, services } = host()
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'fanfic-update-'))
+  apply(ctx, { root: dir, stateDir: dir })
+  const view = services.get('novelFanficPanelView')
+  const agent = { session: { id: 'isolated' } }
+  const op = operation => view.updatePanel(agent, { operation })
+  await assert.rejects(op('on'), /无效/)
+  await assert.rejects(op('import --path-uri fake.txt'), /预览/)
+  await assert.rejects(op('leave\\nother'), /无效/)
+  assert.equal((await op('leave')).kind, 'success')
 })
